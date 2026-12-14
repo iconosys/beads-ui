@@ -111,7 +111,7 @@ The provisional source is a JSON object containing an `outcomes` array of five r
 | `owner` | Nonempty string | Owning session |
 | `due_date` | Date string | Due date |
 | `measure_command` | Nonempty string | Displayable command supplied by the source |
-| `last_reading` | String, finite number or null | Latest published value, or awaiting measurement |
+| `last_reading` | Nonempty string, finite number or null | Latest published value, or awaiting measurement |
 
 ## Integration
 
@@ -127,7 +127,9 @@ The [slice plan](../plans/beads-ui-fleet-steering-slices.md) defines four slices
 
 ## Implementation Audit
 
-The snapshot contract is provisional. Verify the live reconciler's schema and deployment access before claiming producer compatibility. Verify the slice by driving Board with synthetic snapshots and by opening Review from Board. Review the resulting desktop and mobile evidence independently before landing.
+The HTTP regression covers the host file boundary, authentication, ordering, invalid snapshots and recovery. Chromium drove the built app using the real outcomes route and synthetic task and Review reads. It opened and closed all five measures, followed Review on desktop and mobile, used Refresh to surface an invalid snapshot, and observed polling pick up the repaired snapshot. [Desktop and mobile screenshots](evidence/fleet-steering/)
+
+Independent screenshot review and verification against the live reconciler's output remain pending.
 
 ## Risks and Mitigations
 

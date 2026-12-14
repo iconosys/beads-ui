@@ -17,6 +17,7 @@ import {
   SWEEP_MS,
 } from "./dispatch-service.ts";
 import { HeadsFeed } from "./heads-feed.ts";
+import { fileOutcomeSource } from "./outcomes.ts";
 import { HEALTH_PATH } from "./portal.ts";
 import { createStoreRegistry } from "./registry.ts";
 import { type ApiContext, type Route, readStoreBoard, type StoreBoard } from "./routes.ts";
@@ -203,6 +204,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     repoRoot: options.repoRoot,
     stores,
     config: () => readWebConfig(options.repoRoot, options.configEnv),
+    outcomes: fileOutcomeSource(options.configEnv),
     allowlist,
     tenant: () => readTenant(options.configEnv),
     health,
