@@ -157,7 +157,7 @@ describe("beads-ui-web deployment", () => {
     expect(result.code, result.stdout + result.stderr).toBe(0);
     const recorded = await readFile(calls, "utf8");
     expect(recorded).toMatch(
-      /git fetch origin main[\s\S]*git worktree add --detach [^\n]+\nnpm ci in [^\n]+\ngit worktree remove [^\n]+\n[\s\S]*git merge --ff-only [^\n]+\n[\s\S]*npm ci in [^\n]+\nsystemctl --user restart beads-ui-web.service/,
+      /git fetch origin main[\s\S]*git worktree add --detach [^\n]+\nnpm ci in [^\n]+\ngit worktree remove [^\n]+\n[\s\S]*git merge --ff-only [^\n]+\n[\s\S]*npm ci in [^\n]+\nsystemctl --user restart beads.service/,
     );
     expect(await readFile(head, "utf8")).toBe(NEW);
     expect(await log()).toMatch(new RegExp(`^\\S+Z old=${OLD} new=${NEW} outcome=updated\\n$`));

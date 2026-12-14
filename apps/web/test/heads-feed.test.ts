@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clauses } from "@tailnet-app-kit/core/vitest-reporter";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CLOSE_GRACE_MS, type RunningServer, startServer } from "../server/server.ts";
 import { type HostEnv, hostConfig, hostEnv } from "./auth-env.ts";
@@ -32,6 +33,7 @@ async function openStream(server: RunningServer): Promise<Stream> {
     signal: abort.signal,
   });
   expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toMatch(/^text\/event-stream/);
   const events: Event[] = [];
   const waiters = new Set<() => void>();
   void (async () => {
@@ -362,7 +364,10 @@ describe("the change feed on embedded stores", () => {
     expect(calls.filter((line) => / (vc|sql) /.test(line))).toEqual([]);
   }, 60_000);
 
-  it("should keep the last state with a stale stamp, retry with a doubling wait and report no change while the heads cannot be read", async () => {
+  it("should keep the last state with a stale stamp, retry with a doubling wait and report no change while the heads cannot be read", {
+    ...clauses("WA-16"),
+    timeout: 120_000,
+  }, async () => {
     const stream = await openStream(host.server);
     try {
       await settled(host, stream);
@@ -388,7 +393,7 @@ describe("the change feed on embedded stores", () => {
     } finally {
       stream.close();
     }
-  }, 120_000);
+  });
 });
 
 describe("stopping the server while a page holds a stream", () => {
