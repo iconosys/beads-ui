@@ -412,6 +412,29 @@ describe("show, statuses and ready through a stub bd", () => {
 describe("update through a stub bd", () => {
   const STALE_STDERR = "BU-abc: status is in_progress, not open; nothing written\n";
 
+  it.each(["open", "in_progress"])(
+    "should close with a reason only when the current status %s matches the update guard",
+    async (status) => {
+      const revision = "-4177459428636158178";
+      const { stub, client } = await stubbed({
+        stdout: JSON.stringify([{ ...JSON.parse(ISSUE_JSON)[0], status, revision }]),
+      });
+
+      const result = await client.update("BU-abc", { status: "closed" }, { ifStatus: "open" });
+
+      if (status === "open") {
+        expect(result).toEqual({ kind: "ok", value: undefined });
+        expect(await stub.calls()).toEqual([
+          "show BU-abc --json",
+          `close BU-abc --reason done: Closed by status change --if-revision=${revision} --json`,
+        ]);
+      } else {
+        expect(result).toMatchObject({ kind: "stale", id: "BU-abc", exitCode: 13 });
+        expect(await stub.calls()).toEqual(["show BU-abc --json"]);
+      }
+    },
+  );
+
   it("should return a StaleWrite and call bd once when bd exits 13 on a guarded update", async () => {
     const { stub, client } = await stubbed({ exitCode: 13, stderr: STALE_STDERR });
     const result: BdResult<void> = await client.update(

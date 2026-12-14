@@ -35,6 +35,8 @@ export interface Issue {
   acceptanceCriteria?: string;
   notes?: string;
   status: string;
+  /** The decimal revision from bd show, kept as text for guarded writes. */
+  revision?: string;
   priority: Priority;
   type: string;
   assignee?: string;

@@ -250,7 +250,7 @@ export function reduceConfirm(state: ConfirmState, event: ConfirmEvent): Confirm
 }
 
 /** The bd command the surface runs for the current phase, if any. */
-export function nextCommand(state: ConfirmState): BdArgv | undefined {
+export function nextCommand(state: ConfirmState, ifRevision?: string): BdArgv | undefined {
   switch (state.phase) {
     case "previewing":
       return deletePreviewArgv(state.issueId);
@@ -261,7 +261,7 @@ export function nextCommand(state: ConfirmState): BdArgv | undefined {
         ? cascadePreviewArgv(state.issueId)
         : deletePreviewArgv(state.issueId);
     case "closing":
-      return closeArgv(state.issueId, state.typed);
+      return closeArgv(state.issueId, state.typed, ifRevision);
     case "deleting":
       return deleteArgv(state.issueId, { cascade: state.cascadeRequired });
     default:

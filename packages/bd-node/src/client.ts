@@ -5,6 +5,7 @@ import {
   CLOSED_STATUS,
   type Comment,
   closeArgv,
+  closeGuardRevision,
   commentAddArgv,
   commentsArgv,
   createArgv,
@@ -80,7 +81,7 @@ export interface BdClient {
   listBy(argv: BdArgv, options?: CallOptions): Promise<BdResult<Issue[]>>;
   /** A `bd count --by-status` read core built, by status. */
   count(argv: BdArgv, options?: CallOptions): Promise<BdResult<Record<string, number>>>;
-  /** One bd call; a stale guard returns `stale` and is never retried. */
+  /** A stale guard returns `stale` and is never retried. */
   update(id: string, fields: UpdateFields, options?: UpdateOptions): Promise<BdResult<void>>;
   /** Returns the new issue's hash id; display-id minting is a later step over it (D-9). */
   create(quickAdd: QuickAdd, options?: CreateOptions): Promise<BdResult<string>>;
@@ -206,6 +207,30 @@ export function createBdClient(options: BdClientOptions): BdClient {
     });
   };
 
+  function write(id: string, argv: BdArgv, callOptions: CallOptions, guarded: boolean) {
+    return call<void>(argv, callOptions, (out) => {
+      if (out.exitCode === 0) return { kind: "ok", value: undefined };
+      if (guarded && out.exitCode === STALE_WRITE_EXIT) {
+        return { kind: "stale", id, exitCode: STALE_WRITE_EXIT, stderr: out.stderr };
+      }
+      return notFound(id, out) ?? exitFailure(argv, out);
+    });
+  }
+
+  async function withCloseGuard(
+    id: string,
+    guard: UpdateOptions,
+    run: (revision: string) => Promise<BdResult<void>>,
+  ): Promise<BdResult<void>> {
+    const current = await show(id, guard);
+    if (current.kind !== "ok") return current;
+    const revision = closeGuardRevision(current.value, guard);
+    if (revision.ok) return run(revision.value);
+    const { kind, message } = revision.error;
+    if (kind === "stale") return { kind, id, exitCode: STALE_WRITE_EXIT, stderr: message };
+    return { kind: "failed", exitCode: 1, stderr: message, message };
+  }
+
   return {
     list(callOptions) {
       const argv = listArgv();
@@ -269,41 +294,26 @@ export function createBdClient(options: BdClientOptions): BdClient {
       return call(argv, callOptions, (out) => parsed(argv, out, parseBdCount));
     },
     update(id, fields, updateOptions = {}) {
-      if (fields.status === CLOSED_STATUS) throw new RangeError("use close with a reason");
       const guarded =
         updateOptions.ifStatus !== undefined || updateOptions.ifAssignee !== undefined;
-      const argv = updateArgv(id, fields, updateOptions);
-      return call(argv, updateOptions, (out) => {
-        if (out.exitCode === 0) return { kind: "ok", value: undefined };
-        if (guarded && out.exitCode === STALE_WRITE_EXIT) {
-          return { kind: "stale", id, exitCode: STALE_WRITE_EXIT, stderr: out.stderr };
-        }
-        return notFound(id, out) ?? exitFailure(argv, out);
-      });
+      const run = (revision?: string) =>
+        write(id, updateArgv(id, fields, updateOptions, revision), updateOptions, guarded);
+      return fields.status === CLOSED_STATUS && guarded
+        ? withCloseGuard(id, updateOptions, run)
+        : run();
     },
     create(quickAdd, createOptions = {}) {
       const { parent } = createOptions;
       const argv = createArgv(quickAdd, parent === undefined ? {} : { parent });
       return call(argv, createOptions, (out) => parsed(argv, out, parseBdCreatedId));
     },
-    async close(id, reason, callOptions) {
-      const argv = closeArgv(id, reason);
-      if (callOptions?.ifStatus !== undefined) {
-        const current = await show(id, callOptions);
-        if (current.kind !== "ok") return current;
-        if (current.value.status !== callOptions.ifStatus) {
-          return {
-            kind: "stale",
-            id,
-            exitCode: STALE_WRITE_EXIT,
-            stderr: `${id} is now ${current.value.status}; review it before closing`,
-          };
-        }
+    async close(id, reason, callOptions = {}) {
+      if (callOptions.ifStatus === undefined) {
+        return write(id, closeArgv(id, reason), callOptions, false);
       }
-      return call(argv, callOptions, (out) => {
-        if (out.exitCode === 0) return { kind: "ok", value: undefined };
-        return notFound(id, out) ?? exitFailure(argv, out);
-      });
+      return withCloseGuard(id, callOptions, (revision) =>
+        write(id, closeArgv(id, reason, revision), callOptions, true),
+      );
     },
     head(callOptions) {
       const argv = headArgv();

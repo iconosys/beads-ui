@@ -4,6 +4,7 @@ import { describe, expect } from "claude-code/testing";
 
 import { COMMANDS, NAV_ENTRIES, wakeFileName } from "../core/src/index.js";
 import list from "../core/test/fixtures/bd-list-all-brief.json.js";
+import shownTask from "../core/test/fixtures/bd-show.json.js";
 import { SPRINT_PLANNED_TEXT } from "./pane.js";
 import { PANEL_SETTINGS_KEY } from "./panel.js";
 import { CONFIRM_ID, PANE_ID, PLUGIN_NAME } from "./register.js";
@@ -12,6 +13,7 @@ import { ME, MINE, MINE_ORDER, ownStore } from "./tests/mine.js";
 import { overflows } from "./tests/width.js";
 import {
   CWD,
+  exit,
   ok,
   PANE_PROPS,
   SESSION,
@@ -371,6 +373,60 @@ describe("open, read and edit a task (T-2B.3)", () => {
       expect(after).toContain(argv);
       expect(after.slice(after.indexOf(argv))).toContain("bd show BU-mg2.3");
       expect(w.files.has(`${STATE_DIR}/wake/${wakeFileName(CWD)}`)).toBe(true);
+    });
+  }
+
+  for (const outcome of ["closed", "status changed", "revision changed"] as const) {
+    test(`should guard closing from the detail status control when the outcome is ${outcome}`, async ($, on) => {
+      const show = "bd show BU-mg2.3";
+      const close =
+        "bd close BU-mg2.3 --reason done: Closed by status change --if-revision=-4177459428636158178";
+      let submitted = false;
+      const { w, ui } = await openPanel($, on, {
+        ...MINE,
+        script: (key, argv, cwd) => {
+          if (key === show && submitted && outcome === "status changed") {
+            const [task] = JSON.parse(shownTask);
+            return ok(JSON.stringify([{ ...task, status: "review" }]));
+          }
+          if (key === close && outcome === "revision changed") {
+            return exit(13, "revision changed; nothing written");
+          }
+          return MINE.script?.(key, argv, cwd);
+        },
+      });
+      await ui.press({ key: "task:BU-mg2.3" });
+      await w.clock.settle();
+      await ui.select({ key: "edit:status", value: "closed" });
+      await w.clock.settle();
+      const confirm = await $.ui.mount({
+        plugin: PLUGIN_NAME,
+        surface: "terminal",
+        component: "Pane",
+        props: PANE_PROPS,
+        requestId: CONFIRM_ID,
+        viewport: VIEWPORT,
+      });
+      expect((await confirm.find({ key: "close-reason" }))?.props.value).toBe(
+        "done: Closed by status change",
+      );
+      const before = w.keys().length;
+      submitted = true;
+      await confirm.press({ key: "close-task" });
+      await w.clock.settle();
+      const calls = w.keys().slice(before);
+
+      expect(calls[0]).toBe(show);
+      expect(calls.filter((key) => /^bd (update|close) /.test(key))).toEqual(
+        outcome === "status changed" ? [] : [close],
+      );
+      if (outcome === "closed") {
+        expect(w.closed).toContain(CONFIRM_ID);
+      } else {
+        const refusal = (await confirm.findAll({ type: "Text" })).map((item) => item.text);
+        expect(refusal.join(" ")).toContain("bd close failed (exit 13)");
+        expect(w.closed).not.toContain(CONFIRM_ID);
+      }
     });
   }
 
