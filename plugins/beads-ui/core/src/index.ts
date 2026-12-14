@@ -45,8 +45,10 @@ export {
   whereArgv,
 } from "./argv.js";
 export {
+  closeGuardRevision,
   closeReasonHelp,
   DEFAULT_CLOSE_REASON_CLASSES,
+  defaultCloseReason,
   validCloseReason,
 } from "./close-reason.js";
 export type {

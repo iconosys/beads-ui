@@ -32,7 +32,9 @@ describe("detailView", () => {
       ...view.fields.map((field) => field.key),
       ...view.markdown.map((block) => block.key),
     ]);
-    const returned = Object.keys(issue).filter((key) => key !== "dependencies");
+    const returned = Object.keys(issue).filter(
+      (key) => key !== "dependencies" && key !== "revision",
+    );
     for (const key of returned) expect([key, shown.has(key)]).toEqual([key, true]);
     expect(view.dependencies).toHaveLength(issue.dependencies.length);
     expect(view.fields.find((field) => field.key === "displayId")?.value).toBe(
@@ -153,6 +155,18 @@ describe("reduceDetail", () => {
 
 describe("editArgv", () => {
   const task = () => byId(allIssues(), "BU-mg2.3.5");
+
+  test("should build a guarded close with a reason from the issue shown in detail", () => {
+    expect(unwrap(editArgv(epic(), { field: "status", value: "closed" }))).toEqual([
+      "bd",
+      "close",
+      "BU-mg2.3",
+      "--reason",
+      "done: Closed by status change",
+      "--if-revision=-4177459428636158178",
+      "--json",
+    ]);
+  });
 
   test("should write each editable field with bd update in --flag=value form", () => {
     const argv = (edit: Parameters<typeof editArgv>[1]) => unwrap(editArgv(task(), edit)).slice(3);

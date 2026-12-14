@@ -1,3 +1,4 @@
+import { defaultCloseReason } from "./close-reason.js";
 import type { BdArgv } from "./model.js";
 
 function checked(kind: string, value: string): string {
@@ -219,8 +220,16 @@ export function moveArgv(id: string, to: string, shown: string): BdArgv {
   ];
 }
 
-export function closeArgv(id: string, reason: string): BdArgv {
-  return ["bd", "close", issueIdArg(id), "--reason", reason, "--json"];
+export function closeArgv(id: string, reason = defaultCloseReason(), ifRevision?: string): BdArgv {
+  return [
+    "bd",
+    "close",
+    issueIdArg(id),
+    "--reason",
+    reason.trim() === "" ? defaultCloseReason() : reason,
+    ...(ifRevision === undefined ? [] : [`--if-revision=${ifRevision}`]),
+    "--json",
+  ];
 }
 
 export function reopenArgv(id: string): BdArgv {

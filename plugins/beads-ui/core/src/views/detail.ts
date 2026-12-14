@@ -1,9 +1,11 @@
-import { historyArgv, issueIdArg, showArgv, statusArg } from "../argv.js";
+import { closeArgv, historyArgv, issueIdArg, showArgv, statusArg } from "../argv.js";
+import { closeGuardRevision } from "../close-reason.js";
 import { glyphOf } from "../glyphs.js";
 import { textWidth } from "../layout.js";
 import type { BdArgv, HistoryEvent, Issue, Result } from "../model.js";
 import { isCalendarDate } from "../quickadd.js";
 import { fitBlock, priorityBadge, truncate } from "./text.js";
+import { CLOSED_STATUS } from "./undo.js";
 
 /** The fields R-7 makes editable inline. */
 export const EDITABLE_FIELDS = [
@@ -423,6 +425,12 @@ export function editArgv(issue: Issue, edit: FieldEdit): Result<BdArgv, EditErro
       return ok(`--description=${edit.value}`);
     case "status": {
       if (edit.value === issue.status) return unchanged("status");
+      if (edit.value === CLOSED_STATUS) {
+        const revision = closeGuardRevision(issue, {});
+        return revision.ok
+          ? { ok: true, value: closeArgv(id, undefined, revision.value) }
+          : invalid(revision.error.message);
+      }
       try {
         return ok("--status", statusArg(edit.value), "--if-status", statusArg(issue.status));
       } catch {
