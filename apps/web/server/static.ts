@@ -34,8 +34,7 @@ async function isFile(path: string): Promise<boolean> {
  * Serves the built client: a file under `clientDir` when the path names one, else `index.html`
  * for any extensionless path, so `/backlog` and `/issues/<id>` load the app. Never a path outside
  * `clientDir`, and never for `/api/` or `/healthz`, which app.ts routes first. The shell,
- * `index.html`, carries the base path in its `<base>` and is never cached (app-portal's member
- * header set); a hashed asset under `assets/` is cached for good.
+ * `index.html`, carries the base path in its `<base>`. The member handler sets cache policy.
  */
 export async function serveClient(
   request: IncomingMessage,
@@ -77,16 +76,13 @@ export async function serveClient(
     const html = Buffer.from(shellHtml(await readFile(file, "utf8"), basePath), "utf8");
     response.writeHead(200, {
       "content-type": TYPES[".html"] ?? "text/html",
-      "cache-control": "no-store",
       "content-length": html.byteLength,
     });
     response.end(request.method === "HEAD" ? undefined : html);
     return;
   }
-  const hashed = file.includes(`${sep}assets${sep}`);
   response.writeHead(200, {
     "content-type": TYPES[extname(file)] ?? "application/octet-stream",
-    "cache-control": hashed ? "public, max-age=31536000, immutable" : "no-cache",
   });
   if (request.method === "HEAD") {
     response.end();

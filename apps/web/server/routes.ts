@@ -726,6 +726,14 @@ export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/board", handle: boardRoute },
   {
     method: "GET",
+    path: "/api/state",
+    async handle(_request, context) {
+      const body = context.feed?.snapshot() ?? { version: 0, asOf: null, stale: null };
+      return { status: body.stale === null ? 200 : 503, body };
+    },
+  },
+  {
+    method: "GET",
     path: "/api/outcomes",
     handle: async (_request, context) => ({ status: 200, body: await context.outcomes.read() }),
   },

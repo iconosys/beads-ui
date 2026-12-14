@@ -223,7 +223,12 @@ async function proveCandidate(cwd: string, revision: string, config: WebConfig):
       await mkdir(state);
       const child = spawn(process.execPath, [join(checkout, WEB_BIN), "--port", "0"], {
         cwd,
-        env: { ...process.env, XDG_STATE_HOME: state, BEADS_UI_WEB_CANDIDATE: "1" },
+        env: {
+          ...process.env,
+          XDG_STATE_HOME: state,
+          TAILNET_APP_STATE_DIR: join(state, "kit"),
+          BEADS_UI_WEB_CANDIDATE: "1",
+        },
         stdio: ["ignore", "ignore", "ignore", "ipc"],
       });
       const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));

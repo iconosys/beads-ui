@@ -201,7 +201,7 @@ export function AppSidebar({
       <nav aria-label="Views" className="flex min-h-0 flex-1 flex-col">
         <SidebarHeader>
           <div className="flex h-8 items-center gap-2 px-1.5 font-semibold">
-            <img src="./icon.svg" alt="" className="size-5 shrink-0" />
+            <img src="./favicon.svg" alt="" className="size-5 shrink-0" />
             <span className="min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden">
               beads-ui
             </span>

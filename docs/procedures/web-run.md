@@ -145,30 +145,23 @@ without a restart.
 
 ## Run it as a service
 
-To keep the server running, supervised, and have it start again after the host reboots, install
-it as a systemd user service from the directory you would start it in:
+Deploy the app's `webapp.toml` with the host's tailnet-app-kit binding. The kit generates
+the `beads.service` user unit and its health timer, configures the `/beads` Serve route,
+and updates the portal registry. The binding supplies the port and the path to the checkout's
+installed executable. Enable linger for the user so the service starts at boot. Read the service
+log with `journalctl --user -u beads.service`.
+
+For an existing install, retire the legacy service and its update timer during the cutover.
+The previous service must release the bound port before the kit-managed service starts.
+The `install-service` command now exits with a message pointing to the binding.
+
+From the checkout root, use the kit's Vitest reporter for the repository conformance receipt.
+Set `binding` to the host's binding file and `machine` to its binding name.
 
 ```sh
-beads-ui-web install-service [--port <n>]
+tailnet-app-kit check --repo --dir apps/web --binding "$binding" --machine "$machine" \
+  --test-command 'npm test -- --reporter=default --reporter=@tailnet-app-kit/core/vitest-reporter'
 ```
-
-Run this from the beads-ui main checkout so the updater and server use the same tree.
-The command fills the templates in `apps/web/service/` and writes `beads-ui-web.service`,
-`beads-ui-web-update.service` and `beads-ui-web-update.timer` to `$XDG_CONFIG_HOME/systemd/user/`
-(or `~/.config/systemd/user/`). It reloads systemd, enables and starts the update timer, and
-prints the command to start the web service:
-
-```sh
-systemctl --user enable --now beads-ui-web.service
-```
-
-The unit runs this checkout's `bin/beads-ui-web.mjs` with this Node, in the current directory, on
-`--port`, else `[web] port`, else 4810, with a `PATH` holding the directory of the `bd` it found,
-and with `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when they are set. systemd restarts it 5 seconds
-after it fails. Running `install-service` again reuses the same unit names and says `wrote`,
-`rewrote` or `kept` for each file. After a rewrite, restart the web service with
-`systemctl --user restart beads-ui-web.service`. It refuses, writing nothing, when `bd` is not on
-`PATH` or the port is not a whole number from 1 to 65535.
 
 A served checkout must keep its dependencies in step with `package-lock.json`. At start the server
 compares the lockfile with npm's record of the install (the hidden lockfile npm writes inside the
@@ -182,38 +175,11 @@ fast-forward: when a merge changed `package-lock.json` in a checkout that alread
 A checkout with no `node_modules` is only told to run `npm ci`. `bash .githooks/install.sh`
 installs the hook along with the others.
 
-A user service starts at boot only when the user has lingering on; `install-service` says so when
-it is off. `loginctl enable-linger <user>` turns it on. Follow the server with
-`journalctl --user -u beads-ui-web.service`.
-
-To install and start it in one step, add `--enable`:
-
-```sh
-beads-ui-web install-service --enable [--port <n>]
-```
-
-After writing the unit and reloading, it runs `systemctl --user enable --now beads-ui-web.service`,
-and when the service was already running it also runs `systemctl --user restart
-beads-ui-web.service`, so a re-run picks up the new unit and code. It then polls
-`http://127.0.0.1:<port>/healthz` until it answers 200, and prints the unit path and the answer. When the probe has
-not answered 200 within `[web] service_probe_timeout_seconds` (60 unless set), polling every
-`[web] service_probe_interval_seconds` (1 unless set), it exits 1 and prints the last probe error
-and the `journalctl` command; the unit stays enabled, so a fix and a restart recover it. Both
-settings are read when the command runs.
-
-A server started by hand with `systemd-run --user --unit beads-ui-web` is a transient unit of the
-same name, and it shadows the installed unit. `install-service --enable` checks
-`systemctl --user show -p Transient` first and, when it reads `yes`, refuses before writing or
-enabling anything; it prints `systemctl --user stop beads-ui-web.service` and the command to run
-again. Without `--enable` it writes the unit as before and prints the same warning.
-
 To reach the server from another machine, see [Reach the web app from another machine](web-access.md).
 
 ### Redeploy when main advances
 
-The persistent user timer runs `beads-ui-web update` every five minutes with the installed
-service's port. To run the check by hand, use `beads-ui-web update [--port <n>]` from the main
-checkout. The checkout must be clean and on `main`. The updater fetches `origin main`,
+Use `beads-ui-web update [--port <n>]` from the main checkout to validate and advance it. The checkout must be clean and on `main`. The updater fetches `origin main`,
 then proceeds only if local main can fast-forward. It installs the candidate's dependencies in a
 temporary detached worktree and starts the candidate there with isolated web state and a free
 loopback port. The candidate must build its client and answer `/healthz` with HTTP 200 and its
@@ -232,31 +198,29 @@ does not fail doctor or the update. Both commands default to `[web] port` or 481
 hand.
 
 Update records the old revision, new revision, result, and UTC time in `update.log` in the web
-state directory. Follow timer runs with `journalctl --user -u beads-ui-web-update.service`.
-If a dependency install or restart fails after main advances, repair the reported failure and
-restart the service. The timer checks for a newer revision on its next run.
+state directory. If a dependency install or restart fails after main advances, repair the
+reported failure and restart the service.
 
 ## Live updates
 
-While at least one page has its event stream open, the server polls every open store's Dolt
+While a page has an event stream or recently polled for state, the server polls every open store's Dolt
 head, every `refresh_seconds` (read before each poll), and reads again only the stores whose head
 moved; then it pushes one `change` event naming them
 on `/api/events`, and the open page reads its view again. Stores on one Dolt sql-server answer in
 one query (`bd sql "SELECT @@<db>_head, ..."`), so a host whose stores share a server costs one
 `bd` process per poll; an embedded store answers alone, with `bd vc status`. A store's board read
-is kept until its head moves, and any write through the server drops every kept read. With no
-stream open the server runs no `bd` for the feed and keeps no read.
+is kept until its head moves, and any write through the server drops every kept read. The server clears its feed cache when the last stream closes and fallback polling has stopped.
 
 When the heads cannot be read, the server keeps what it last read, pushes a `stale` event with the
-time it first failed, and tries again after twice the interval, then four times, up to a minute
-(or the interval, when that is longer); the page says `Live updates stale since <time>; retrying`
-until a poll reads every head.
+time it first failed, and retries after 1, 2, 4 seconds and so on up to
+`max_backoff_seconds`. The page marks the data stale until the feed recovers.
 
 All the app's tabs in one browser share one event stream: the tab holding a Web Lock opens it and
 passes each event to the others over a BroadcastChannel. When that tab closes, the browser grants
 the lock to another open tab, which opens the stream at once. A browser without either API gives
-each tab its own stream. The page also re-reads on focus and every `refresh_seconds`, as a
-fallback while its stream is down.
+each tab its own stream. While the stream is down, its tab reads `/api/state` at the declaration's
+`poll_interval_seconds`. A new state version refreshes the visible data. A successful stream
+reconnect stops the fallback. The page also refreshes on focus and when you press Refresh.
 
 ## Use it
 
@@ -430,7 +394,7 @@ host = "127.0.0.1"     # loopback only
 base_path = "/beads"   # the path the app is mounted under, such as behind app-portal; "/" unset
 bd_queue_wait_seconds = 60  # how long a bd call waits for its store's earlier calls; read at each call
 bd_call_timeout_seconds = 10  # how long one bd call may run before it answers a timeout; read at each call
-service_probe_timeout_seconds = 60   # how long install-service --enable waits for /healthz; read when it runs
+service_probe_timeout_seconds = 60   # how long update waits for /healthz
 service_probe_interval_seconds = 1   # the wait between its probes; read when it runs
 tailscale_serve = true # in your own file only; false on a host doctor should not check for Serve
 
@@ -563,11 +527,10 @@ is shown with its exit code.
 
 ## The API
 
-Every route but `/healthz` is under `/api/` and answers JSON. With `[web] base_path` set, every
+The app API, health endpoint and receipt endpoint answer JSON. With `[web] base_path` set, every
 route and page is also served under that path (`/beads/api/board`), and a request with the path
-already stripped, as `tailscale serve` sends it, is served the same. Every reply carries
-`Referrer-Policy: strict-origin-when-cross-origin` and `X-Content-Type-Options: nosniff`, and the
-shell and the API `Cache-Control: no-store`; an error body is `{ "error": { "kind", "message",
+already stripped, as `tailscale serve` sends it, is served the same. The kit adds its security
+headers, including `Cache-Control: no-store` and a same-origin framing policy. An API error body is `{ "error": { "kind", "message",
 "source", "exitCode" } }`, where `source` names what failed, such as `bd list`.
 
 Every request must carry a Host on `[auth] hosts`. Protected routes require the credential for
@@ -600,7 +563,8 @@ store holding the id, or says no open store holds it.
 | `GET /api/board[?store=]` | Every open store's statuses and issues, or one store's, each issue with its `repository`; `reads` gives each store's issue count or its error, and the call-time settings follow. Only when every store failed is the reply itself the failure |
 | `GET /api/health` | Whether the allowlist reads, which stores are open, and how many stores and rows it hid, never naming them |
 | `GET /api/events` | The browser's Server-Sent Events stream: `change` (`{ "stores", "asOf" }`, the stores whose head moved) and `stale` (`{ "since", "message", "retryInMs" }`) |
-| `GET /healthz` | No credential: 200 `{"status":"ok"}` while the allowlist reads, a store is open and the change feed, while a page is open, reads every head; else 503 `{"status":"unavailable"}` |
+| `GET /api/state` | Cached change-feed version and read timestamp for polling. HTTP 503 includes the stale message while a dependency is down |
+| `GET /healthz` or `GET /health` | No credential. The response includes the app, revision and status. HTTP 503 reports the degraded dependency |
 | `GET /api/issues/:id?store=` | One issue, its comments and its `repository` |
 | `POST /api/issues/:id/status?store=` | `{ "to", "shown" }`: the guarded status write; 409 on exit 13. With `"to": "closed"` it also requires `"reason"` and uses the close route. Other moves on a leased task return 202 with `"via": "queue"`, or the queue's 409 |
 | `POST /api/issues/:id/close?store=` | `{ "reason": "done: verified the fix", "shown": "in_progress" }`. The reason is required and an invalid one returns 400 with the configured classes. When supplied, `shown` is checked before the close and a mismatch returns 409. The MCP-authenticated equivalent is `POST /api/mcp/v1/issues/:id/close` |

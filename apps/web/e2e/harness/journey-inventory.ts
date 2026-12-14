@@ -57,6 +57,10 @@ export const SPEC_TITLES: readonly (readonly [string, string])[] = [
   ],
   [
     "detail.spec.ts",
+    "should raise a Trusted Types violation for a string script sink and run nothing",
+  ],
+  [
+    "detail.spec.ts",
     "should render a held item's full Markdown body with its option card above it",
   ],
   [

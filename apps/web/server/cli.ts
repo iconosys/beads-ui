@@ -7,10 +7,10 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ADMIN_USAGE, issueReceiverToken } from "./admin-cli.ts";
 import { type ConfigEnv, DEFAULT_PORT, readWebConfig } from "./config.ts";
+import { memberBasePath } from "./declaration.ts";
 import { dependencyDrift } from "./dependencies.ts";
 import { DEPLOYMENT_USAGE, deploymentMain, gitHead } from "./deployment.ts";
-import { StartRefused, startServer } from "./server.ts";
-import { installServiceMain, SERVICE_USAGE } from "./service.ts";
+import { StartRefused, startServer, webHost } from "./server.ts";
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_DIR = join(APP_DIR, "..", "..");
@@ -26,13 +26,15 @@ const CLIENT_SOURCES = [
   join(APP_DIR, "client"),
   join(APP_DIR, "src"),
   join(APP_DIR, "vite.config.ts"),
+  join(APP_DIR, "server", "declaration.ts"),
+  join(APP_DIR, "webapp.toml"),
+  join(APP_DIR, "icons"),
   join(REPO_DIR, "packages", "web-ui", "src"),
   join(REPO_DIR, "plugins", "beads-ui", "core", "src"),
 ];
 
 const USAGE = `usage: beads-ui-web [--port <n>] [--open]
 ${ADMIN_USAGE}
-${SERVICE_USAGE}
 ${DEPLOYMENT_USAGE}
 
 Serves the beads-ui web app on http://127.0.0.1:<port>/ (default ${DEFAULT_PORT}, or
@@ -99,7 +101,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   const command = argv[0];
   if (command === "issue-receiver-token") return issueReceiverToken(argv.slice(1), configEnv);
   if (command === "install-service") {
-    return installServiceMain(argv.slice(1), configEnv, process.cwd());
+    process.stderr.write(
+      "beads-ui web: install-service is retired; deploy the tailnet-app-kit host binding\n",
+    );
+    return 2;
   }
   if (command === "update" || command === "doctor") {
     return deploymentMain(command, argv.slice(1), configEnv, process.cwd(), REPO_DIR);
@@ -125,8 +130,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   const repoRoot = process.cwd();
   try {
     const config = await readWebConfig(repoRoot, configEnv);
+    webHost(config.host);
     for (const problem of config.problems) process.stderr.write(`beads-ui.toml: ${problem}\n`);
-    const port = parsePort(values.port) ?? config.port ?? DEFAULT_PORT;
+    const port =
+      parsePort(values.port ?? process.env.TAILNET_APP_PORT) ?? config.port ?? DEFAULT_PORT;
     const drift = await dependencyDrift(REPO_DIR);
     if (drift.length > 0) {
       const shown =
@@ -152,7 +159,8 @@ export async function main(argv: readonly string[]): Promise<number> {
       ...(revision === undefined ? {} : { build: revision }),
     });
     const stores = running.stores.length === 0 ? "no store open" : running.stores.join(", ");
-    const at = new URL((config.basePath ?? "/").slice(1), running.url).href;
+    const basePath = process.env.TAILNET_APP_PORT ? memberBasePath : (config.basePath ?? "/");
+    const at = new URL(basePath.slice(1), running.url).href;
     process.stdout.write(`beads-ui web: ${stores} at ${at}\n`);
     if (running.storeClosed !== undefined) {
       process.stderr.write(`beads-ui web: ${running.storeClosed}\n`);

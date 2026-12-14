@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ beforeAll(async () => {
   host = await hostEnv();
   await host.write(hostConfig({ allowRepos: [repoName(store.dir)] }));
   clientDir = await mkdtemp(join(tmpdir(), "beads-ui-web-client-"));
-  await writeFile(join(clientDir, "index.html"), "<!doctype html><title>client</title>");
+  await copyFile(new URL("../client/index.html", import.meta.url), join(clientDir, "index.html"));
   server = await startServer({
     repoRoot: store.dir,
     port: 0,
@@ -44,23 +44,27 @@ function directives(policy: string): Map<string, string[]> {
 
 describe("the Content Security Policy", () => {
   it.each(["/", "/backlog", "/api/health", "/api/nope"])(
-    "should allow no inline script and require Trusted Types on %s",
+    "should apply the kit script defaults and require Trusted Types in the app shell at %s",
     async (path) => {
       const response = await fetch(new URL(path, server.url));
-      await response.arrayBuffer();
+      const body = await response.text();
       const policy = directives(response.headers.get("content-security-policy") ?? "");
 
-      expect(policy.get("script-src")).toEqual(["'self'"]);
+      expect(policy.get("script-src") ?? policy.get("default-src")).toEqual(["'self'"]);
       expect(policy.get("default-src")).toEqual(["'self'"]);
       expect(policy.get("object-src")).toEqual(["'none'"]);
-      expect(policy.get("require-trusted-types-for")).toEqual(["'script'"]);
-      expect(policy.get("trusted-types")).toEqual(["default", "dompurify"]);
+      expect(policy.get("frame-ancestors")).toEqual(["'self'"]);
+      if (response.headers.get("content-type")?.startsWith("text/html")) {
+        expect(body).toContain(
+          "require-trusted-types-for 'script'; trusted-types default dompurify",
+        );
+      }
     },
   );
 
   it("should be sent on a Host refusal", async () => {
     const response = await send(server, "/", { headers: { host: "attacker.example" } });
     expect(response.status).toBe(403);
-    expect(response.headers["content-security-policy"]).toContain("script-src 'self'");
+    expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
   });
 });

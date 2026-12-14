@@ -402,10 +402,12 @@ function sendPage(response: ServerResponse, status: number, title: string, line:
 export class AuthLayer {
   readonly #settings: AuthSettings;
   readonly #clock: () => number;
+  readonly #requireTailnetIdentity: boolean;
 
-  constructor(settings: AuthSettings, clock: () => number) {
+  constructor(settings: AuthSettings, clock: () => number, requireTailnetIdentity = false) {
     this.#settings = settings;
     this.#clock = clock;
+    this.#requireTailnetIdentity = requireTailnetIdentity;
   }
 
   /**
@@ -416,7 +418,11 @@ export class AuthLayer {
   dispatchRefusal(request: IncomingMessage, caller: Caller): string | undefined {
     if (caller.kind !== "browser") return undefined;
     const identity = header(request, IDENTITY_HEADER);
-    if (identity === undefined) return undefined;
+    if (identity === undefined) {
+      return this.#requireTailnetIdentity
+        ? "a tailnet identity is required to dispatch"
+        : undefined;
+    }
     return this.#settings.dispatchIdentities.includes(identity)
       ? undefined
       : `${identity} is not on [auth] dispatch_identities`;

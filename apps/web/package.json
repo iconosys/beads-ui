@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "bin": {
+    "beads-member": "./bin/beads-ui-web.mjs",
     "beads-ui-web": "./bin/beads-ui-web.mjs"
   },
   "scripts": {
@@ -20,6 +21,7 @@
     "@rolldown/plugin-babel": "0.3.0",
     "@sergeiwallace/beads-ui-bd-node": "0.0.0",
     "@sergeiwallace/beads-ui-web-ui": "0.0.0",
+    "@tailnet-app-kit/core": "https://api.github.com/repositories/1491718380/tarball/a0d21dff2917a7ebd317d233e7fb589fafc41cea",
     "@tailwindcss/vite": "4.3.5",
     "@vitejs/plugin-react": "6.2.1",
     "babel-plugin-react-compiler": "1.0.0",
