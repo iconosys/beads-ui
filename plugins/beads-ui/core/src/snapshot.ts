@@ -249,8 +249,8 @@ function storeOf(value: unknown): StoreSnapshot | undefined {
   if (value.ok === true && countTable(value.statuses) && countTable(value.done)) {
     return { ...base, ok: true, statuses: value.statuses, done: value.done };
   }
-  if (value.ok === false && typeof value.error === "string") {
-    return { ...base, ok: false, error: value.error };
+  if (value.ok === false && (value.error === undefined || typeof value.error === "string")) {
+    return { ...base, ok: false, error: value.error ?? "" };
   }
   return undefined;
 }
