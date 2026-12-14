@@ -200,7 +200,7 @@ export function bandReads(options: {
   const { session, here, inventory } = options;
   const missing = inventory.ok ? {} : { missing: inventory.error };
   if (session === undefined) {
-    return here === undefined ? [] : [{ key: "store", label: BAND_LABEL, stores: [here] }];
+    return here === undefined ? [] : [{ key: "store", label: ALL_LABEL, stores: [here] }];
   }
   const stores = bandStores(here, inventory);
   if (!isFirstmate(session)) return [{ key: "own", label: BAND_LABEL, stores, assignee: session }];

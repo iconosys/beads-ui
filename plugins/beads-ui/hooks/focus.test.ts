@@ -47,7 +47,7 @@ const pane = ($: Engine) =>
 
 describe("the band's pane toggle (D-43, T-2C.14)", () => {
   const USER_CONFIG = "/home/me/.config/beads-ui/beads-ui.toml";
-  const firstLine = async ($: Engine, columns = 120) =>
+  const firstLine = async ($: Engine, columns = 130) =>
     render(
       await (
         await $.ui.mount({
@@ -73,7 +73,7 @@ describe("the band's pane toggle (D-43, T-2C.14)", () => {
       "beads",
     );
     expect(await firstLine($)).toBe(
-      `[bd] [t: 1 task] (◒[p: 0 in progress], ◉[b: 0 blocked], ◦[o: 1 open], ✓[d: 0 done last 24h]) * [e: ▾] [v: ◫] [${glyphOf("pane.open")}]`,
+      `[bd][all] [t: 1 task] (◒[p: 0 in progress], ◉[b: 0 blocked], ◦[o: 1 open], ✓[d: 0 done last 24h]) * [e: ▾] [v: ◫] [${glyphOf("pane.open")}]`,
     );
   });
 
