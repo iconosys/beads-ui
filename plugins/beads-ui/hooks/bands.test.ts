@@ -27,6 +27,7 @@ import {
   INVENTORY_PATH,
   inventoryOf,
   keyOf,
+  NO_STORE_WHERE,
   OPEN_LIST,
   ok,
   onBoard,
@@ -254,9 +255,20 @@ describe("the band's format (T-1B.10)", () => {
     await started($, on, { refresher: true, files: LIVE });
 
     expect(await line($, "store")).toBe(
-      "[bd] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
+      "[bd][all] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
     );
     expect(await line($, "own")).toBeUndefined();
+    expect(await line($, "all")).toBeUndefined();
+  });
+
+  test("should draw no band when neither the session name nor its store resolves", async ($, on) => {
+    await started($, on, {
+      refresher: true,
+      files: LIVE,
+      script: (key) => (key === "bd where" ? NO_STORE_WHERE : undefined),
+    });
+
+    expect(await (await band($)).find({ key: "beads-band" })).toBeUndefined();
   });
 
   test("should explain the band's glyphs in the pane's help", async ($, on) => {
@@ -1052,7 +1064,7 @@ describe("unavailable band counts", () => {
     w.files.set(SNAPSHOT, snapshotOf(STORES));
     await w.clock.advance(BEAT_MS);
     expect(await line($, "store")).toBe(
-      "[bd] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
+      "[bd][all] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
     );
   });
 });
@@ -1187,12 +1199,12 @@ describe("the session a daemon-hosted session draws for (BU-ylx.6.9)", () => {
     expect(w.files.has(registry("ops-vm-2"))).toBe(true);
   });
 
-  test("should draw the single [bd] line and never the firstmate's form when a daemon-hosted session has no name of its own", async ($, on) => {
+  test("should draw a single [bd][all] line when a daemon-hosted session has no name of its own", async ($, on) => {
     await started($, on, hosted());
 
     expect(await line($, "all")).toBeUndefined();
     expect(await line($, "own")).toBeUndefined();
-    expect(await line($, "store")).toMatch(/^\[bd\] \d+ tasks /);
+    expect(await line($, "store")).toMatch(/^\[bd\]\[all\] \d+ tasks /);
   });
 
   test("should draw [bd][all] over [fm] when the daemon hosts the firstmate itself", async ($, on) => {
