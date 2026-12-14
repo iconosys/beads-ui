@@ -24,6 +24,7 @@ import type { HeadsFeed } from "./heads-feed.ts";
 import { heldItemRoute } from "./held-detail.ts";
 import { hostedStatusRoute } from "./hosted-status.ts";
 import { MCP_ROUTES } from "./mcp.ts";
+import type { OutcomeSource } from "./outcomes.ts";
 import { handoffRoute } from "./owner-handoff.ts";
 import { projectsRoute } from "./projects.ts";
 import { queueViewRoute } from "./queue-view.ts";
@@ -42,6 +43,7 @@ export interface ApiContext {
   stores: StoreRegistry;
   /** Read again on every call, so an edit to `beads-ui.toml` applies to the next request. */
   config(): Promise<WebConfig>;
+  outcomes: OutcomeSource;
   /**
    * This host's repository allowlist, or with `host` that host's published copy, read again on
    * every call. Every queue or store row passes filterAllowed before it is returned.
@@ -722,6 +724,11 @@ const MCP_TASK_ROUTES: readonly Route[] = [
 /** Every API route, in one table, so a later layer can stand in front of all of them. */
 export const ROUTES: readonly Route[] = [
   { method: "GET", path: "/api/board", handle: boardRoute },
+  {
+    method: "GET",
+    path: "/api/outcomes",
+    handle: async (_request, context) => ({ status: 200, body: await context.outcomes.read() }),
+  },
   { method: "GET", path: "/api/health", handle: healthRoute },
   { method: "GET", path: "/api/projects", handle: projectsRoute },
   { method: "GET", path: "/api/issues/:id", handle: issueRoute },

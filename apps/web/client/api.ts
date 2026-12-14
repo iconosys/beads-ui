@@ -23,6 +23,7 @@ import type {
   Skill,
   UnblockResult,
 } from "@sergeiwallace/beads-ui-web-ui";
+import type { OutcomesSnapshot } from "../src/outcomes.ts";
 import { base } from "./base.ts";
 
 /** The server's error body (server/routes.ts ApiError). */
@@ -191,6 +192,7 @@ const issuePath = (ref: IssueRef, action = "") =>
   `issues/${encodeURIComponent(ref.id)}${action}${storeQuery(ref.repository)}`;
 
 export const api = {
+  outcomes: () => call<OutcomesSnapshot>("outcomes"),
   board: (store?: string) =>
     call<BoardPayload>(
       `board?${new URLSearchParams({ view: "list", ...(store === undefined ? {} : { store }) })}`,

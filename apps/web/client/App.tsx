@@ -75,6 +75,7 @@ import {
   type StoreRead,
 } from "./api.ts";
 import { base } from "./base.ts";
+import { FleetOutcomes } from "./outcomes.tsx";
 import { ProjectsView } from "./projects.tsx";
 import { ReviewPage, shortcutCommand, TaskComposer, TaskHandoff, useKeymap } from "./review.tsx";
 import {
@@ -774,6 +775,12 @@ export function App() {
   );
   const viewStore = listStore ?? ((meta?.repositories ?? []).length > 1 ? null : undefined);
   const storeKey = viewStore ?? "";
+  const outcomes = useViewRead(
+    route.view === "board",
+    "outcomes",
+    api.outcomes,
+    Math.max(10, meta?.refreshSeconds ?? 10),
+  );
   const [weeks, setWeeks] = useState(12);
   const [sprint, setSprint] = useState<string | undefined>(undefined);
   const roadmap = useViewRead(
@@ -1234,21 +1241,27 @@ export function App() {
             </h1>
           )}
           {route.view === "board" && (
-            <Board
-              view={board}
-              rank={rank}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              issueHref={issueHref}
-              onOpen={openIssue}
-              onMove={move}
-              onReorder={(id, index) => reorder(id, index)}
-              sprintTargets={sprintTargets}
-              onSprint={moveToSprint}
-              renderPriority={renderPriority}
-              renderOwner={renderOwner}
-              {...(repositoryOf === undefined ? {} : { repositoryOf })}
-            />
+            <>
+              <FleetOutcomes
+                snapshot={outcomes.error === undefined ? outcomes.data : { state: "unavailable" }}
+                reviewHref={hrefOf({ view: "review" })}
+              />
+              <Board
+                view={board}
+                rank={rank}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                issueHref={issueHref}
+                onOpen={openIssue}
+                onMove={move}
+                onReorder={(id, index) => reorder(id, index)}
+                sprintTargets={sprintTargets}
+                onSprint={moveToSprint}
+                renderPriority={renderPriority}
+                renderOwner={renderOwner}
+                {...(repositoryOf === undefined ? {} : { repositoryOf })}
+              />
+            </>
           )}
           {route.view === "backlog" && (
             <Backlog
