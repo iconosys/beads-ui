@@ -224,6 +224,7 @@ export interface BandTotal {
   /** How many of the line's stores the counts come from. */
   answered: number;
   partial: boolean;
+  error?: string;
 }
 
 const ownerSum = (owners: Readonly<Record<string, number>> | undefined, assignee?: string) =>
@@ -245,10 +246,12 @@ export function bandTotal(
   const counts: BandCounts = { in_progress: 0, blocked: 0, open: 0, done: 0 };
   let answered = 0;
   let partial = read.missing !== undefined;
+  let error: string | undefined;
   for (const store of read.stores) {
     const snapshot = snapshots.find((one) => samePath(one.path, store.path));
     if (snapshot === undefined || !snapshot.ok || snapshot.done[doneWindow] === undefined) {
       partial = true;
+      if (snapshot?.ok === false && snapshot.error.trim() !== "") error ??= snapshot.error;
       continue;
     }
     answered++;
@@ -257,7 +260,7 @@ export function bandTotal(
     counts.open += ownerSum(snapshot.statuses.open, read.assignee);
     counts.done += ownerSum(snapshot.done[doneWindow], read.assignee);
   }
-  return { counts, answered, partial };
+  return { counts, answered, partial, ...(error === undefined ? {} : { error }) };
 }
 
 /** One run of a band line's text and how it is drawn. */
@@ -271,10 +274,20 @@ export interface BandSegment {
 }
 
 export interface BandLine {
-  key: BandRead["key"];
+  key: BandRead["key"] | "unavailable";
   segments: BandSegment[];
   /** The whole line as one string, cut to the width after its label. */
   line: string;
+}
+
+export function unavailableBandLine(error: string | undefined): BandLine {
+  const reason = error?.split(/[,\r\n]/, 1)[0]?.trim() || "read failed";
+  const text = `counts unavailable (${reason})`;
+  return {
+    key: "unavailable",
+    segments: [{ text: BAND_LABEL, bold: true }, { text: " " }, { text, token: "error" }],
+    line: `${BAND_LABEL} ${text}`,
+  };
 }
 
 const COUNT_PARTS: readonly { part: BandPart; token: Token }[] = [
