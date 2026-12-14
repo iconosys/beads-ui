@@ -5,7 +5,6 @@
   "apps/web/server/dispatch-store/local.ts": 1,
   "apps/web/server/dispatch.ts": 1,
   "apps/web/server/held-detail.ts": 1,
-  "apps/web/server/service.ts": 1,
   "apps/web/test/heads-feed.test.ts": 1,
   "packages/mcp-server/src/web.ts": 1,
   "plugins/beads-ui/core/test/fixtures/codegen/src/escapes.ts": 1,

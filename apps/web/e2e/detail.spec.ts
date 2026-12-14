@@ -115,9 +115,15 @@ test.describe("Markdown and the Content Security Policy", () => {
 
     const response = await page.goto(`${app.url}issues/${id}`);
 
-    const policy = response?.headers()["content-security-policy"] ?? "";
+    const policy = await page
+      .locator('head > meta[http-equiv="Content-Security-Policy"]')
+      .getAttribute("content");
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("require-trusted-types-for 'script'");
+    expect(await response?.text()).toMatch(
+      /<head>(<base [^>]*>)?\s*<meta http-equiv="Content-Security-Policy"/,
+    );
+    expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors");
     const description = page.locator(".bu-description");
     await expect(description.getByRole("heading", { name: "Heading" })).toBeVisible();
     await expect(description.locator("script, img")).toHaveCount(0);
@@ -162,6 +168,46 @@ test.describe("Markdown and the Content Security Policy", () => {
     });
 
     expect(outcome).toEqual(["inline:blocked", "script-url:refused"]);
+  });
+
+  test("should raise a Trusted Types violation for a string script sink and run nothing", async ({
+    app,
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      (window as { __violations?: string[] }).__violations = seen;
+      document.addEventListener("securitypolicyviolation", (event) => {
+        seen.push(event.violatedDirective);
+      });
+    });
+    await page.goto(app.url);
+    await expect(page.locator("section.bu-column").first()).toBeVisible();
+
+    await page.evaluate(async () => {
+      const attempts: string[] = [];
+      try {
+        window.setTimeout("window.__ran = 1", 0);
+      } catch {
+        attempts.push("timeout-refused");
+      }
+      try {
+        const inline = document.createElement("script");
+        inline.textContent = "window.__ran = 2";
+      } catch {
+        attempts.push("sink-refused");
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+      return attempts;
+    });
+
+    const violations = await page.evaluate(
+      () => (window as { __violations?: string[] }).__violations ?? [],
+    );
+    expect(violations.some((directive) => directive.startsWith("require-trusted-types-for"))).toBe(
+      true,
+    );
+    expect(await page.evaluate(() => (window as { __ran?: number }).__ran)).toBeUndefined();
   });
 });
 

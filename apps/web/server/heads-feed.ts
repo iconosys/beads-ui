@@ -3,10 +3,12 @@ import { join } from "node:path";
 import type { BdResult } from "@sergeiwallace/beads-ui-bd-node";
 import { StoreClosed } from "./allowlist.ts";
 import { requestScope } from "./bd-queue.ts";
+import { declaration } from "./declaration.ts";
 import type { OpenStore, StoreRegistry } from "./registry.ts";
 
 /** The longest a failing heads query waits before its next try, unless the interval is longer. */
-export const MAX_BACKOFF_MS = 60_000;
+const MAX_BACKOFF_MS = declaration.max_backoff_seconds * 1_000;
+const POLL_LEASE_MS = declaration.poll_interval_seconds * 2_000 + MAX_BACKOFF_MS;
 
 export const WATCHED_READ_AGE_MS = 60_000;
 
@@ -110,6 +112,8 @@ export class HeadsFeed<T> {
   readonly #kept = new Map<string, { key: string; at: number; value: T }>();
   readonly #pending = new Map<string, { signal: AbortSignal | undefined; value: Promise<T> }>();
   #revision = 0;
+  #version = 0;
+  #pollLeaseUntil = 0;
   #status: FeedStatus = {};
   #failures = 0;
   #timer: NodeJS.Timeout | undefined;
@@ -122,11 +126,29 @@ export class HeadsFeed<T> {
   }
 
   subscribe(listener: (event: FeedEvent) => void): () => void {
+    const active = this.#active();
     this.#listeners.add(listener);
-    if (this.#listeners.size === 1) this.#schedule(0);
+    if (!active) this.#schedule(0);
     return () => {
       this.#listeners.delete(listener);
-      if (this.#listeners.size === 0) this.#idle();
+      if (!this.#active()) this.#idle();
+    };
+  }
+
+  #active(): boolean {
+    return this.#listeners.size > 0 || this.#clock() < this.#pollLeaseUntil;
+  }
+
+  /** A fallback browser joins the same cache and upstream poll as an event stream. */
+  snapshot() {
+    const active = this.#active();
+    this.#pollLeaseUntil = this.#clock() + POLL_LEASE_MS;
+    if (!active) this.#schedule(0);
+    const { asOf, stale } = this.#status;
+    return {
+      version: this.#version,
+      asOf: asOf ?? null,
+      stale: stale ?? null,
     };
   }
 
@@ -202,7 +224,7 @@ export class HeadsFeed<T> {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
-    if (this.#listeners.size > 0) this.#schedule(0);
+    if (this.#active()) this.#schedule(0);
   }
 
   async stop(): Promise<void> {
@@ -218,24 +240,26 @@ export class HeadsFeed<T> {
   }
 
   #schedule(delayMs: number): void {
-    if (this.#stopped || this.#listeners.size === 0) return;
+    if (this.#stopped || !this.#active()) return;
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => {
-      void this.poll().finally(async () => {
-        if (this.#listeners.size === 0) {
-          this.#idle();
-          return;
-        }
-        this.#schedule(this.#wait(await this.#interval()));
-      });
-    }, delayMs);
+    this.#timer = requestScope.exit(() =>
+      setTimeout(() => {
+        void this.poll().finally(async () => {
+          if (!this.#active()) {
+            this.#idle();
+            return;
+          }
+          this.#schedule(this.#wait(await this.#interval()));
+        });
+      }, delayMs),
+    );
     this.#timer.unref();
   }
 
-  /** The interval while polls succeed; after `n` failures in a row, `interval * 2^n`, capped. */
+  /** The configured interval while polls succeed. Failed reads retry after 1, 2, 4… seconds. */
   #wait(interval: number): number {
     if (this.#failures === 0) return interval;
-    return Math.min(interval * 2 ** this.#failures, Math.max(MAX_BACKOFF_MS, interval));
+    return Math.min(1_000 * 2 ** (this.#failures - 1), MAX_BACKOFF_MS);
   }
 
   async #interval(): Promise<number> {
@@ -279,7 +303,7 @@ export class HeadsFeed<T> {
       stores = [];
     }
     const read = await this.#readHeads(stores);
-    if (this.#listeners.size === 0) return;
+    if (!this.#active()) return;
     if (!read.ok) {
       await this.#fail(read.message);
       return;
@@ -292,6 +316,8 @@ export class HeadsFeed<T> {
       this.#failures = 0;
       this.#heads = read.heads;
       this.#status = { asOf: now };
+      this.#version += 1;
+      if (recovered) this.#emit({ type: "change", data: { stores: [], asOf: now } });
       return;
     }
     const moved = stores.filter((store) => {
@@ -303,13 +329,13 @@ export class HeadsFeed<T> {
     const refreshed: { store: OpenStore; at: number; value: T }[] = [];
     const revision = this.#revision;
     for (const store of moved) {
-      if (this.#listeners.size === 0) return;
+      if (!this.#active()) return;
       const at = this.#clock();
       const value = await this.#options.read(store);
       if (this.#options.keep(value)) refreshed.push({ store, at, value });
       this.#kept.delete(store.path);
     }
-    if (this.#listeners.size === 0) return;
+    if (!this.#active()) return;
     this.#failures = 0;
     this.#heads = read.heads;
     this.#status = { asOf: now };
@@ -320,6 +346,7 @@ export class HeadsFeed<T> {
       }
     }
     if (moved.length > 0 || gone.length > 0 || recovered) {
+      this.#version += 1;
       this.#emit({
         type: "change",
         data: { stores: moved.map((store) => store.repository), asOf: now },
@@ -346,7 +373,7 @@ export class HeadsFeed<T> {
     }
     const failures: string[] = [];
     for (const group of groups.values()) {
-      if (this.#listeners.size === 0) break;
+      if (!this.#active()) break;
       const [first] = group;
       if (first === undefined) continue;
       const result = await attempt(() =>
@@ -362,7 +389,7 @@ export class HeadsFeed<T> {
       }
     }
     for (const store of alone) {
-      if (this.#listeners.size === 0) break;
+      if (!this.#active()) break;
       const result = await attempt(() => store.bd.head());
       if (result.kind === "ok") heads.set(store.path, result.value);
       else if (result.kind !== "closed") {

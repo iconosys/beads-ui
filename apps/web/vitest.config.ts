@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import { testJobs, testScope } from "../../scripts/test-jobs.mjs";
 import { budget } from "../../scripts/time-scale.mjs";
+import { liveClientDefines } from "./server/declaration.ts";
 
 const TEST_MS = 300_000;
 const STORE_SETUP_MS = 300_000;
@@ -19,10 +20,15 @@ const serverSuites = () =>
     .map((path) => `test/${path}`);
 
 export default defineConfig({
+  define: liveClientDefines,
   resolve: {
     alias: [
       { find: /^@beads-ui\/core$/, replacement: `${coreSrc}index.ts` },
       { find: /^@beads-ui\/core\/(.*)$/, replacement: `${coreSrc}$1` },
+      {
+        find: /^@\/(.*)$/,
+        replacement: `${fileURLToPath(new URL("./client/", import.meta.url))}$1`,
+      },
     ],
   },
   test: {

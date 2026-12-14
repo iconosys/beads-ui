@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clauses } from "@tailnet-app-kit/core/vitest-reporter";
 import { afterEach, expect, it, vi } from "vitest";
 import { AllowlistHealth } from "../server/allowlist.ts";
 import { createApp } from "../server/app.ts";
@@ -40,6 +41,9 @@ async function fixture(configEnv = {}) {
     updatedAt: "2026-11-01T00:00:00Z",
   };
   const board = vi.fn(async () => ({ kind: "ok", value: [{ ...issue }] }));
+  const readHead = vi.fn(async () =>
+    headUnavailable ? { kind: "failed", message: "head unavailable" } : { kind: "ok", value: head },
+  );
   const store = {
     path: process.cwd(),
     repository: "work",
@@ -47,10 +51,7 @@ async function fixture(configEnv = {}) {
       board,
       show: async () => ({ kind: "ok", value: issue }),
       comments: async () => ({ kind: "ok", value: [] }),
-      head: async () =>
-        headUnavailable
-          ? { kind: "failed", message: "head unavailable" }
-          : { kind: "ok", value: head },
+      head: readHead,
       statuses: async () => ({ kind: "ok", value: [] }),
     },
   } as unknown as OpenStore;
@@ -88,6 +89,7 @@ async function fixture(configEnv = {}) {
     },
     issue,
     board,
+    readHead,
     advance: (ms: number) => {
       time += ms;
     },
@@ -101,7 +103,7 @@ it.each(["board", "review"])("should validate and negotiate the %s response", as
   const first = await app.get(path, { "accept-encoding": "gzip" });
   expect(first.status).toBe(200);
   expect(first.headers.get("content-encoding")).toBe("gzip");
-  expect(first.headers.get("cache-control")).toBe("private, no-cache");
+  expect(first.headers.get("cache-control")).toBe("no-store");
   expect(first.headers.get("vary")).toBe("Accept-Encoding");
   const etag = first.headers.get("etag") ?? "";
   expect(etag).toMatch(/^W\/"[a-f0-9]+"$/);
@@ -232,3 +234,38 @@ it("should reuse board and held reads until a head moves, becomes unavailable or
   expect(await calls()).toBe(8);
   expect(app.board).toHaveBeenCalledTimes(4);
 });
+
+it(
+  "serves ten concurrent state polls from one upstream change feed",
+  clauses("WA-15"),
+  async () => {
+    const app = await fixture();
+    app.context.feed = app.feed;
+    app.feed.start();
+    dispose.push(() => app.feed.stop());
+
+    const state = async () => {
+      const response = await app.get("state");
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const snapshots = await Promise.all(Array.from({ length: 10 }, state));
+    expect(snapshots.every(({ stale }) => stale === null)).toBe(true);
+    await vi.waitFor(() => expect(app.readHead).toHaveBeenCalledTimes(1));
+    const first = await state();
+    expect(first).toMatchObject({ version: 1, asOf: expect.any(String), stale: null });
+
+    app.moveHead();
+    await app.feed.poll();
+    expect((await state()).version).toBe(2);
+
+    app.failHead();
+    await app.feed.poll();
+    const stale = await app.get("state");
+    expect(stale.status).toBe(503);
+    expect(await stale.json()).toMatchObject({
+      version: 2,
+      stale: { message: expect.stringContaining("head unavailable"), retryInMs: 1_000 },
+    });
+  },
+);

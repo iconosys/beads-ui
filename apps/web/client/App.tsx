@@ -312,19 +312,16 @@ function useBoard(store: string | undefined) {
   );
   const edits = useFieldEdits(describeRefusal, load);
 
-  const refreshSeconds = Math.max(10, meta?.refreshSeconds ?? 10);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), refreshSeconds * 1000);
     const onFocus = () => void load();
     window.addEventListener("focus", onFocus);
     window.addEventListener(REFRESH_EVENT, onFocus);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener(REFRESH_EVENT, onFocus);
     };
-  }, [load, refreshSeconds]);
+  }, [load]);
 
   useEffect(() => {
     for (const key of state.refresh) {
@@ -618,7 +615,6 @@ function useViewRead<T>(
   active: boolean,
   key: string,
   read: (key: string) => Promise<T>,
-  everySeconds?: number,
 ): ViewRead<T> {
   const [state, setState] = useState<ViewRead<T>>({ loading: false });
   const latest = useRef(read);
@@ -647,15 +643,16 @@ function useViewRead<T>(
     load();
     window.addEventListener("focus", load);
     window.addEventListener(REFRESH_EVENT, load);
-    const timer =
-      everySeconds === undefined ? undefined : window.setInterval(load, everySeconds * 1000);
+    const unfeed = pageFeed(base).subscribe((message) => {
+      if (message.type === "change") load();
+    });
     return () => {
       live = false;
       window.removeEventListener("focus", load);
       window.removeEventListener(REFRESH_EVENT, load);
-      if (timer !== undefined) window.clearInterval(timer);
+      unfeed();
     };
-  }, [active, key, everySeconds]);
+  }, [active, key]);
   return state;
 }
 
@@ -775,12 +772,7 @@ export function App() {
   );
   const viewStore = listStore ?? ((meta?.repositories ?? []).length > 1 ? null : undefined);
   const storeKey = viewStore ?? "";
-  const outcomes = useViewRead(
-    route.view === "board",
-    "outcomes",
-    api.outcomes,
-    Math.max(10, meta?.refreshSeconds ?? 10),
-  );
+  const outcomes = useViewRead(route.view === "board", "outcomes", api.outcomes);
   const [weeks, setWeeks] = useState(12);
   const [sprint, setSprint] = useState<string | undefined>(undefined);
   const roadmap = useViewRead(
@@ -797,28 +789,14 @@ export function App() {
     route.view === "sessions" && viewStore !== null,
     `sessions ${storeKey}`,
     () => api.sessions(viewStore ?? undefined),
-    Math.max(10, meta?.refreshSeconds ?? 10),
   );
-  const hosted = useViewRead(
-    route.view === "sessions",
-    "hosted-status",
-    () => api.hostedStatus(),
-    Math.max(60, meta?.refreshSeconds ?? 60),
-  );
+  const hosted = useViewRead(route.view === "sessions", "hosted-status", () => api.hostedStatus());
   const queueBlocked = queryParam(listQuery, BLOCKED_PARAM) === "1";
   const queueFilters = useMemo(() => decodeQueueFilters(listQuery ?? ""), [listQuery]);
-  const queue = useViewRead(
-    route.view === "queue",
-    `queue ${queueBlocked}`,
-    () => api.queueView(queueBlocked),
-    Math.max(10, meta?.refreshSeconds ?? 10),
+  const queue = useViewRead(route.view === "queue", `queue ${queueBlocked}`, () =>
+    api.queueView(queueBlocked),
   );
-  const projects = useViewRead(
-    route.view === "projects",
-    "projects",
-    () => api.projects(),
-    Math.max(10, meta?.refreshSeconds ?? 10),
-  );
+  const projects = useViewRead(route.view === "projects", "projects", () => api.projects());
   const heldPath = route.view === "held" ? route.path : "";
   const held = useViewRead(route.view === "held", `held ${heldPath}`, () => api.heldItem(heldPath));
   const [sprintMode, setSprintMode] = useState<SprintMode>("board");

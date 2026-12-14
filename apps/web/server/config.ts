@@ -51,8 +51,8 @@ export interface WebConfig extends BeadsUiConfig {
   bdQueueWaitSeconds: number;
   bdCallTimeoutSeconds: number;
   /**
-   * `[web] service_probe_timeout_seconds`: how long `install-service --enable` waits for the
-   * started service to answer its health probe; DEFAULT_PROBE_TIMEOUT_SECONDS when unset.
+   * `[web] service_probe_timeout_seconds`: how long `update` waits for a health response;
+   * DEFAULT_PROBE_TIMEOUT_SECONDS when unset.
    */
   serviceProbeTimeoutSeconds: number;
   /** `[web] service_probe_interval_seconds`: the wait between probes; DEFAULT_PROBE_INTERVAL_SECONDS when unset. */

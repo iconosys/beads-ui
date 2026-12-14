@@ -1,12 +1,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DispatchStoreError } from "@beads-ui/core";
+import { enforceSecurityHeaders } from "@tailnet-app-kit/core/member";
 import { AllowlistHealth, readAllowlist, readTenant } from "./allowlist.ts";
 import { type App, createApp } from "./app.ts";
 import { AuthLayer, AuthRefused, type AuthSettings, loadAuth } from "./auth.ts";
 import { requestScope } from "./bd-queue.ts";
 import { DEFAULT_BD_CALL_TIMEOUT_SECONDS } from "./bd-timeout.ts";
 import { type ConfigEnv, isLoopback, LOOPBACK, readWebConfig } from "./config.ts";
+import { memberBasePath } from "./declaration.ts";
 import { releaseFollowUps } from "./dispatch.ts";
 import { DispatchLadder } from "./dispatch-ladder.ts";
 import {
@@ -18,7 +20,6 @@ import {
 } from "./dispatch-service.ts";
 import { HeadsFeed } from "./heads-feed.ts";
 import { fileOutcomeSource } from "./outcomes.ts";
-import { HEALTH_PATH } from "./portal.ts";
 import { createStoreRegistry } from "./registry.ts";
 import { type ApiContext, type Route, readStoreBoard, type StoreBoard } from "./routes.ts";
 
@@ -82,6 +83,16 @@ export const CLOSE_GRACE_MS = DEFAULT_BD_CALL_TIMEOUT_SECONDS * 1000 + CLOSE_MAR
 /** A start the server refuses, with the reason it prints. */
 export class StartRefused extends Error {}
 
+export function webHost(configuredHost: string | undefined): string {
+  const host = process.env.TAILNET_APP_HOST ?? configuredHost ?? LOOPBACK;
+  if (!isLoopback(host)) {
+    throw new StartRefused(
+      `web host ${JSON.stringify(host)} binds beyond loopback; only loopback is allowed`,
+    );
+  }
+  return host;
+}
+
 const urlHost = (host: string) => (host.includes(":") ? `[${host}]` : host);
 
 /**
@@ -93,12 +104,7 @@ const urlHost = (host: string) => (host.includes(":") ? `[${host}]` : host);
  */
 export async function startServer(options: StartOptions): Promise<RunningServer> {
   const config = await readWebConfig(options.repoRoot, options.configEnv);
-  const host = config.host ?? LOOPBACK;
-  if (!isLoopback(host)) {
-    throw new StartRefused(
-      `[web] host = ${JSON.stringify(host)} binds beyond loopback; only loopback is allowed`,
-    );
-  }
+  const host = webHost(config.host);
   let settings: AuthSettings;
   try {
     settings = await loadAuth(options.configEnv);
@@ -160,12 +166,8 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
 
   let app: App | undefined;
   const server = createServer((request, response) => {
-    if (options.candidate && (request.method !== "GET" || request.url !== HEALTH_PATH)) {
-      response.writeHead(404).end();
-      return;
-    }
     if (app === undefined) {
-      response.writeHead(503).end();
+      enforceSecurityHeaders(response).writeHead(503).end();
       return;
     }
     const abandoned = new AbortController();
@@ -175,14 +177,6 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     const handling = app;
     requestScope.run(abandoned.signal, () => handling.handle(request, response));
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.port, host, () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-  const { port } = server.address() as AddressInfo;
   const feed = new HeadsFeed<StoreBoard>({
     stores,
     read: readStoreBoard,
@@ -214,16 +208,28 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     random: Math.random,
     now: () => new Date(clock()).toISOString(),
   };
+  const member = Boolean(process.env.TAILNET_APP_PORT);
+  const basePath = member ? memberBasePath : config.basePath;
   const started = createApp({
+    port: options.port,
+    ...(options.candidate === undefined ? {} : { candidate: options.candidate }),
     clientDir: options.clientDir,
     ...(options.build === undefined ? {} : { build: options.build }),
-    auth: new AuthLayer(settings, clock),
+    auth: new AuthLayer(settings, clock, member),
     ...(options.routes === undefined ? {} : { routes: options.routes }),
     ...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
-    ...(config.basePath === undefined ? {} : { basePath: config.basePath }),
+    ...(basePath === undefined ? {} : { basePath }),
     context,
   });
   app = started;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(options.port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const { port } = server.address() as AddressInfo;
   feed.start();
   let sweeping: Promise<unknown> = Promise.resolve();
   const sweep = options.candidate
