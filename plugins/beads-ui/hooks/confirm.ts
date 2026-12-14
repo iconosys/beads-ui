@@ -1,15 +1,21 @@
 import type { ProcessRunResult, RenderElement, RenderNode } from "claude-code";
 
 import {
+  type BdArgv,
   type ConfirmEvent,
   type ConfirmPhase,
   type ConfirmState,
+  closeGuardRevision,
   confirmView,
+  defaultCloseReason,
   glyphOf,
   type Issue,
   nextCommand,
   openDeleteConfirm,
+  parseBdShow,
   reduceConfirm,
+  STALE_WRITE_EXIT,
+  showArgv,
   type UndoClose,
   validCloseReason,
 } from "../core/src/index.js";
@@ -61,6 +67,7 @@ export class DeleteConfirm {
    * run there, and the write is reported there, whatever the pane re-resolves meanwhile.
    */
   private dir = "";
+  private guardStatus = false;
 
   constructor(
     /** The confirmation wrote in the store at `store`, or closed with nothing written. */
@@ -79,7 +86,11 @@ export class DeleteConfirm {
     const host = this.host;
     if (host === undefined) return;
     this.state = openDeleteConfirm(issue, issues, classes);
-    if (close) this.state = reduceConfirm(this.state, { type: "close-instead" });
+    this.guardStatus = close;
+    if (close) {
+      this.state = reduceConfirm(this.state, { type: "close-instead" });
+      this.state = reduceConfirm(this.state, { type: "typed", text: defaultCloseReason(classes) });
+    }
     this.dir = this.storeDir();
     this.epoch++;
     await host.openPane({
@@ -116,21 +127,48 @@ export class DeleteConfirm {
     const state = this.state;
     const host = this.host;
     if (state === undefined || host === undefined) return;
-    const argv = nextCommand(state);
     const epoch = this.epoch;
+    const run = (argv: BdArgv) =>
+      host.runIn(this.dir, argv, RUN_TIMEOUT_MS).catch(
+        (reason: unknown): ProcessRunResult => ({
+          exitCode: -1,
+          stdout: "",
+          stderr: `timed out or could not start: ${messageOf(reason)}`,
+          isStdoutTruncated: false,
+          isStderrTruncated: false,
+        }),
+      );
+    let revision: string | undefined;
+    if (state.phase === "closing" && this.guardStatus) {
+      const shown = await run(showArgv(state.issueId));
+      if (this.state === undefined || this.epoch !== epoch) return;
+      const parsed = shown.exitCode === 0 ? parseBdShow(shown.stdout) : undefined;
+      const issue = parsed?.ok ? parsed.value[0] : undefined;
+      if (issue?.id !== state.issueId) {
+        this.dispatch({
+          type: "close-finished",
+          exitCode: shown.exitCode || 1,
+          message: shown.stderr.trim() || `bd show did not return ${state.issueId}`,
+        });
+        return;
+      }
+      const checked = closeGuardRevision(issue, { ifStatus: state.status });
+      if (!checked.ok) {
+        this.dispatch({
+          type: "close-finished",
+          exitCode: checked.error.kind === "stale" ? STALE_WRITE_EXIT : 1,
+          message: checked.error.message,
+        });
+        return;
+      }
+      revision = checked.value;
+    }
+    const argv = nextCommand(state, revision);
     if (argv === undefined) {
       await this.settle(state);
       return;
     }
-    const result = await host.runIn(this.dir, argv, RUN_TIMEOUT_MS).catch(
-      (reason: unknown): ProcessRunResult => ({
-        exitCode: -1,
-        stdout: "",
-        stderr: `timed out or could not start: ${messageOf(reason)}`,
-        isStdoutTruncated: false,
-        isStderrTruncated: false,
-      }),
-    );
+    const result = await run(argv);
     if (this.state === undefined || this.epoch !== epoch) return;
     const answer = answerOf(state.phase, result);
     if (answer !== undefined) this.dispatch(answer);

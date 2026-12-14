@@ -1,4 +1,4 @@
-import type { BdArgv, Priority } from "@beads-ui/core";
+import { type BdArgv, CLOSED_STATUS, closeArgv, type Priority } from "@beads-ui/core";
 import { issueIdArg, statusArg } from "@beads-ui/core/argv.ts";
 
 /** The fields `bd update` writes, in the flag forms the core's editArgv and moveArgv use. */
@@ -40,11 +40,18 @@ function labelArg(label: string): string {
   return label;
 }
 
-export function updateArgv(id: string, fields: UpdateFields, guard: UpdateGuard = {}): BdArgv {
+export function updateArgv(
+  id: string,
+  fields: UpdateFields,
+  guard: UpdateGuard = {},
+  ifRevision?: string,
+): BdArgv {
   const flags: string[] = [];
   if (fields.title !== undefined) flags.push(`--title=${fields.title}`);
   if (fields.description !== undefined) flags.push(`--description=${fields.description}`);
-  if (fields.status !== undefined) flags.push("--status", statusArg(fields.status));
+  if (fields.status !== undefined && fields.status !== CLOSED_STATUS) {
+    flags.push("--status", statusArg(fields.status));
+  }
   if (fields.priority !== undefined) flags.push(`--priority=${fields.priority}`);
   if (fields.type !== undefined) flags.push(`--type=${fields.type}`);
   if (fields.assignee !== undefined) flags.push(`--assignee=${fields.assignee}`);
@@ -54,6 +61,18 @@ export function updateArgv(id: string, fields: UpdateFields, guard: UpdateGuard 
   for (const label of fields.removeLabels ?? []) flags.push(`--remove-label=${labelArg(label)}`);
   if (fields.metadata !== undefined && Object.keys(fields.metadata).length > 0) {
     flags.push(`--metadata=${JSON.stringify(fields.metadata)}`);
+  }
+  if (fields.status === CLOSED_STATUS) {
+    if (flags.length > 0 || guard.force === true) {
+      throw new RangeError("a close update cannot include other fields or --force");
+    }
+    if (
+      ifRevision === undefined &&
+      (guard.ifStatus !== undefined || guard.ifAssignee !== undefined)
+    ) {
+      throw new RangeError("a guarded close needs the current issue revision");
+    }
+    return closeArgv(id, undefined, ifRevision);
   }
   if (flags.length === 0) throw new RangeError("bd update needs at least one field to write");
   if (guard.force === true && guard.ifAssignee !== undefined) {

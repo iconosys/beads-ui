@@ -137,6 +137,8 @@ function parseIssue(value: unknown, path: string): Issue {
 
   const displayId = metadata.display_id;
   if (typeof displayId === "string" && displayId !== "") issue.displayId = displayId;
+  const revision = raw.revision;
+  if (typeof revision === "string" && /^-?\d+$/.test(revision)) issue.revision = revision;
   const owner = optionalString(metadata, "owner", `${path}.metadata`);
   if (owner !== undefined) issue.owner = owner;
 
