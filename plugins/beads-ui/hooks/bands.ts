@@ -21,8 +21,8 @@ export interface PaneToggle {
  * `[bd][all]` totals over every owner above its own `[fm]` line, every count a button; the
  * expand, overview and pane controls right after the first line's text, at the left, never at
  * the line's right end; under the lines, the level the session chose (summary, a count's rows,
- * or the overview), within `size.columns` and `size.maxRows`. Nothing is drawn until some store
- * has answered, so a session with no store shows no band.
+ * or the overview), within `size.columns` and `size.maxRows`. The first read can draw counts or
+ * a line explaining why they are unavailable.
  */
 export function drawBand(
   ui: BandUi,

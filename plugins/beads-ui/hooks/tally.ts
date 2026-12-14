@@ -47,6 +47,7 @@ import {
   storeSnapshotOf,
   supervise,
   syncArgv,
+  unavailableBandLine,
   userConfigPath,
   WAKE_DIR,
   wakeFileName,
@@ -330,7 +331,7 @@ export class BandTally {
     const totals = last.reads.map((read) => bandTotal(read, last.stores, settings.doneWindow));
     this.totals = totals;
     if (!totals.some((total) => total.answered > 0)) {
-      this.lines = [];
+      this.lines = [unavailableBandLine(totals.find((total) => total.error !== undefined)?.error)];
       return;
     }
     const readAt = clockStamp(last.readAt, new Date(last.readAt).getTimezoneOffset());

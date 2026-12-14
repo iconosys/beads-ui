@@ -752,6 +752,7 @@ export {
   STORE_INVENTORY_FILE,
   SYNC_FAILED_MARK,
   sameStore,
+  unavailableBandLine,
 } from "./views/band.js";
 export type {
   BoardEvent,
