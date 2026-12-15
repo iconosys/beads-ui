@@ -16,12 +16,14 @@ import type {
   HandoffView,
   HeldReadFailure as HeldDetailFailure,
   HeldItemSummary,
+  HostedStatusView,
   PromptDraft,
   QueueOrderView,
   QueueRowView,
   Skill,
   UnblockResult,
 } from "@sergeiwallace/beads-ui-web-ui";
+import type { OutcomesSnapshot } from "../src/outcomes.ts";
 import { base } from "./base.ts";
 
 /** The server's error body (server/routes.ts ApiError). */
@@ -34,6 +36,7 @@ export interface ApiErrorBody {
   retry?: boolean;
   /** The store a failed read of one issue addressed (server/routes.ts issueRoute). */
   repository?: string;
+  repositories?: string[];
 }
 
 /** How one store's read went in a board read: its issue count, or the error it failed with. */
@@ -88,6 +91,7 @@ export interface BoardPayload {
   statuses: Status[];
   issues: StoredIssue[];
   rank: boolean;
+  closeReasonClasses: readonly string[];
   softWipLimit: Record<string, number>;
   refreshSeconds: number;
   asOf: string;
@@ -134,6 +138,11 @@ export interface SessionsPayload {
   queueError?: ApiErrorBody;
 }
 
+export interface HostedStatusPayload {
+  asOf: string;
+  view: HostedStatusView;
+}
+
 /** A status move's answer: written through bd, or requested through the work queue (202). */
 export interface MovePayload {
   id: string;
@@ -176,11 +185,6 @@ const WRITE_HEADERS = { "content-type": "application/json", "x-beads-ui": "1" };
 const post = <T>(path: string, body: unknown): Promise<T> =>
   call<T>(path, { method: "POST", headers: WRITE_HEADERS, body: JSON.stringify(body) });
 
-/** Ends this browser's session on the server; the server clears its cookie. */
-export async function signOut(): Promise<void> {
-  await fetch(`${base}api/auth/v1/logout`, { method: "POST", headers: WRITE_HEADERS, body: "{}" });
-}
-
 const storeQuery = (repository: string | undefined) =>
   repository === undefined ? "" : `?store=${encodeURIComponent(repository)}`;
 
@@ -188,10 +192,16 @@ const issuePath = (ref: IssueRef, action = "") =>
   `issues/${encodeURIComponent(ref.id)}${action}${storeQuery(ref.repository)}`;
 
 export const api = {
-  board: (store?: string) => call<BoardPayload>(`board${storeQuery(store)}`),
+  outcomes: () => call<OutcomesSnapshot>("outcomes"),
+  board: (store?: string) =>
+    call<BoardPayload>(
+      `board?${new URLSearchParams({ view: "list", ...(store === undefined ? {} : { store }) })}`,
+    ),
   issue: (ref: IssueRef) => call<IssuePayload>(issuePath(ref)),
   move: (ref: IssueRef, to: string, shown: string) =>
     post<MovePayload>(issuePath(ref, "/status"), { to, shown }),
+  close: (ref: IssueRef, shown: string, reason: string) =>
+    post<MovePayload>(issuePath(ref, "/close"), { shown, reason }),
   priority: (ref: IssueRef, priority: Priority, shown: string) =>
     post<{ id: string; priority: Priority }>(issuePath(ref, "/priority"), { priority, shown }),
   rank: (ref: IssueRef, shown: string, above?: IssueRef, below?: IssueRef) =>
@@ -212,6 +222,7 @@ export const api = {
       })}`,
     ),
   sessions: (store?: string) => call<SessionsPayload>(`sessions${storeQuery(store)}`),
+  hostedStatus: () => call<HostedStatusPayload>("hosted-status"),
   sprint: (ref: IssueRef, to: string, from: string, shown: string) =>
     post<{ id: string; sprint: string }>(issuePath(ref, "/sprint"), { to, from, shown }),
   /**
@@ -238,6 +249,7 @@ export const api = {
   queueView: (blocked: boolean) =>
     call<QueueViewPayload>(`queue-view${blocked ? "?blocked=1" : ""}`),
   heldItem: (path: string) => call<HeldItemPayload>(`held/item?path=${encodeURIComponent(path)}`),
+  projects: () => call<ProjectsPayload>("projects"),
 };
 
 /** A held read that did not succeed, named with its exit code. */
@@ -284,7 +296,10 @@ export const dispatchApi = {
   deliverNow: (id: string) =>
     post<{ id: string; released: true }>(`dispatch/${encodeURIComponent(id)}/deliver-now`, {}),
   answer: (
-    body: { item: string } & ({ choices: { decision: string; key: string }[] } | { text: string }),
+    body: { item: string } & (
+      | { choices: { decision: string; key: string; feedback?: string }[] }
+      | { text: string }
+    ),
   ) => post<Written & { answer: string }>("dispatch/answer", body),
   unblock: (body: { repo: string; task: string; resolution: string; followUp?: string }) =>
     post<UnblockResult>("dispatch/unblock", body),
@@ -322,4 +337,67 @@ export interface HeldItemPayload {
   bodyError?: HeldDetailFailure;
   options?: ItemOptions;
   optionsError?: HeldDetailFailure;
+}
+
+export type ProjectStatus = "ready" | "empty" | "partial" | "unavailable" | "stale";
+
+export type ProjectViewKind =
+  | "board"
+  | "backlog"
+  | "sprints"
+  | "queue"
+  | "roadmap"
+  | "analytics"
+  | "sessions";
+
+export interface ProjectTarget {
+  view: ProjectViewKind | "review" | "held";
+  store?: string;
+  query?: string;
+  path?: string;
+}
+
+export interface ProjectView {
+  view: ProjectViewKind;
+  target: ProjectTarget;
+}
+
+export interface ProjectStore {
+  selector: string;
+  name: string;
+  status: ProjectStatus;
+  error?: ApiErrorBody;
+  views: ProjectView[];
+}
+
+export interface ProjectSource {
+  id: "stores" | "review" | "queue";
+  label: string;
+  status: ProjectStatus;
+  configured: boolean;
+  lastSuccess?: string;
+  message?: string;
+}
+
+export interface ProjectResource {
+  id: string;
+  type: "view" | "held" | "session" | "assignee";
+  title: string;
+  source: ProjectSource["id"];
+  repository?: string;
+  host?: string;
+  session?: string;
+  liveness?: "queue" | "unavailable";
+  state?: string;
+  target: ProjectTarget;
+}
+
+export interface ProjectsPayload {
+  asOf: string;
+  scope: { label: string };
+  aggregate: { name: string; views: ProjectView[] };
+  stores: ProjectStore[];
+  sources: ProjectSource[];
+  resources: ProjectResource[];
+  health: string[];
 }

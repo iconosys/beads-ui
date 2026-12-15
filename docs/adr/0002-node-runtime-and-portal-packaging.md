@@ -31,11 +31,9 @@ single resource document inside their sandbox.
   `BEADS_UI_REPO` when set, or makes a new repo and store, then creates a
   host allowlist for that repo. Later starts reuse the volumes. Compose
   uses the host network for the loopback bind. Start with
-  `docker compose up --build -d` and request a browser link via
-  `docker compose exec web beads-ui-web login-link`. The working store and
+  `docker compose up --build -d` and open the loopback URL. The working store and
   host-state volumes survive restart and ordinary down. Compose's
-  `down --volumes` removes both. The admin CLI proves host access by
-  reading the browser secret locally.
+  `down --volumes` removes both.
 - `apps/web/server/service.ts` restarts an already running service after
   installation. systemd's `enable --now` leaves that process on old code.
 - `packages/mcp-server/src/view.ts` inlines the view and the published

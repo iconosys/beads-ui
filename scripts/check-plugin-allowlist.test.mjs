@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,6 +21,8 @@ const currentHooks =
 const currentNotes = notes.map((note) =>
   note.startsWith("./register.ts hooks:") ? currentHooks : note,
 );
+const unreadRegistration =
+  "./register.ts may register what it does not spell at: $.command.register";
 
 let runs = 0;
 function allowlistWithWarnings(t, messages) {
@@ -65,10 +67,13 @@ async function runGate(
   const argv = process.argv;
   const queued = [...before];
   let calls = 0;
+  let scaleModule = null;
   t.mock.method(childProcess, "spawnSync", (command, args) => {
     assert.equal(command, "claude");
     assert.deepEqual(args, ["plugin", "validate", "--strict", "--json", plugin]);
     calls++;
+    const scalePath = join(plugin, "time-scale.generated.ts");
+    scaleModule = existsSync(scalePath) ? readFileSync(scalePath, "utf8") : null;
     const next = queued.shift() ?? report;
     return { status: next.success ? 0 : 1, stdout: JSON.stringify(next), stderr: "" };
   });
@@ -93,7 +98,7 @@ async function runGate(
     t.mock.restoreAll();
     syncBuiltinESMExports();
   }
-  return { status, output: lines.join("\n"), calls, pauses };
+  return { status, output: lines.join("\n"), calls, pauses, scaleModule };
 }
 
 const NO_ANSWER = "not type-checked: the check ended without an answer";
@@ -106,6 +111,18 @@ test("should pass the real footprint when validate reports no warning", async (t
   const result = await runGate(t);
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /matches .*validate-allowlist.json/);
+});
+
+test("should write the mod's time scale module before validate type-checks the mod", async (t) => {
+  const previous = process.env.BEADS_UI_TIME_SCALE;
+  process.env.BEADS_UI_TIME_SCALE = "4.5";
+  t.after(() => {
+    if (previous === undefined) delete process.env.BEADS_UI_TIME_SCALE;
+    else process.env.BEADS_UI_TIME_SCALE = previous;
+  });
+  const result = await runGate(t);
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.scaleModule, "export const TIME_SCALE = 4.5;\n");
 });
 
 test("should reject TS5097 on the real allow-list", async (t) => {
@@ -156,6 +173,26 @@ test("should pass the current validator's default matcher annotations from the h
   const result = await runGate(t, { reportedNotes: currentNotes });
   assert.equal(result.status, 0, result.output);
   assert.match(result.output, /matches .*validate-allowlist.json/);
+});
+
+test("should pass when the validator reports the reviewed unread registration", async (t) => {
+  const result = await runGate(t, {
+    reportedNotes: currentNotes,
+    extraNotes: [unreadRegistration],
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.match(result.output, /matches .*validate-allowlist.json/);
+});
+
+test("should reject an unread registration the allow-list does not name", async (t) => {
+  const unknown = unreadRegistration.replace("$.command.register", "$.tool.register");
+  const result = await runGate(t, { extraNotes: [unreadRegistration, unknown] });
+  assert.equal(result.status, 1);
+  assert.ok(result.output.includes(`unrecognised validate note: ${unknown}`), result.output);
+  assert.ok(
+    !result.output.includes(`unrecognised validate note: ${unreadRegistration}`),
+    result.output,
+  );
 });
 
 test("should reject an added hook after a comma-bearing default matcher annotation", async (t) => {

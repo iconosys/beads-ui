@@ -1,0 +1,109 @@
+.fleet-outcomes {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--bu-border);
+  background: var(--bu-surface-header);
+}
+
+.fleet-outcomes-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 1rem;
+}
+
+.fleet-outcomes-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+
+.fleet-outcomes-header a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--bu-target);
+  color: var(--bu-text-default);
+  font-size: 0.8rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.fleet-outcomes-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: start;
+  gap: 0.5rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fleet-outcomes-list li {
+  min-inline-size: 0;
+  padding: 0.625rem;
+  border: 1px solid var(--bu-border);
+  border-radius: var(--bu-radius);
+  background: var(--bu-surface-card);
+  overflow-wrap: anywhere;
+}
+
+.fleet-outcome-title {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.fleet-outcome-title > span {
+  flex: none;
+  padding: 0 0.375rem;
+  border: 1px solid var(--bu-border);
+  border-radius: 0.25rem;
+  background: var(--bu-surface-header);
+  font-family: var(--bu-mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.fleet-outcome-title h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.fleet-outcome-meta,
+.fleet-outcome-reading span {
+  margin: 0.25rem 0 0;
+  color: var(--bu-text-dim);
+  font-size: 0.75rem;
+}
+
+.fleet-outcome-meta time {
+  white-space: nowrap;
+}
+
+.fleet-outcome-reading {
+  display: grid;
+  margin: 0.5rem 0 0;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--bu-border);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fleet-outcomes-list summary {
+  min-block-size: var(--bu-target);
+  align-content: center;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.fleet-outcomes-list code {
+  font-family: var(--bu-mono);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}
+
+.fleet-outcomes :is(a, summary):focus-visible {
+  outline: 2px solid var(--bu-surface-focus);
+  outline-offset: 2px;
+}

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LOOPBACK } from "../server/config.ts";
 import { type RunningServer, startServer } from "../server/server.ts";
-import { type HostEnv, hostConfig, hostEnv, repoName, signIn } from "./auth-env.ts";
+import { type HostEnv, hostConfig, hostEnv, repoName } from "./auth-env.ts";
 import { createStore, failingBd, slowBd, type TestStore } from "./store.ts";
 
 let store: TestStore;
@@ -12,8 +12,6 @@ let host: HostEnv;
 let clientDir: string;
 let server: RunningServer;
 const cleanup: (() => Promise<void>)[] = [];
-/** Each started server's session cookie: every route needs one (web app design T-W0.1). */
-const cookies = new Map<RunningServer, string>();
 
 async function start(options: { bdEnv?: NodeJS.ProcessEnv; repoRoot?: string } = {}) {
   const started = await startServer({
@@ -23,22 +21,18 @@ async function start(options: { bdEnv?: NodeJS.ProcessEnv; repoRoot?: string } =
     configEnv: host.configEnv,
     ...(options.bdEnv === undefined ? {} : { bdEnv: options.bdEnv }),
   });
-  cookies.set(started, await signIn(started));
   return started;
 }
 
-/** What a signed-in same-origin page's write carries. */
-const writeHeaders = (on: RunningServer) => ({
+/** What a same-origin page's write carries. */
+const writeHeaders = {
   "content-type": "application/json",
   "x-beads-ui": "1",
   "sec-fetch-site": "same-origin",
-  cookie: cookies.get(on) ?? "",
-});
+};
 
 async function get(path: string, on: RunningServer = server) {
-  const response = await fetch(new URL(path, on.url), {
-    headers: { cookie: cookies.get(on) ?? "" },
-  });
+  const response = await fetch(new URL(path, on.url));
   const type = response.headers.get("content-type") ?? "";
   return {
     status: response.status,
@@ -50,7 +44,7 @@ async function get(path: string, on: RunningServer = server) {
 async function post(path: string, body: unknown) {
   const response = await fetch(new URL(path, server.url), {
     method: "POST",
-    headers: writeHeaders(server),
+    headers: writeHeaders,
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() };
@@ -74,6 +68,24 @@ afterAll(async () => {
 });
 
 describe("the server's address and routes", () => {
+  it("should require a reason on both close paths and refuse a close from a stale card", async () => {
+    const id = await store.create("Close from the browser");
+    const close = `/api/issues/${id}/close`;
+    const status = `/api/issues/${id}/status`;
+    for (const reply of [
+      await post(close, { shown: "open" }),
+      await post(status, { to: "closed", shown: "open" }),
+    ]) {
+      expect(reply.status).toBe(400);
+      expect(reply.body.error.message).toContain("done, superseded, duplicate, stale, rejected");
+    }
+    const stale = await post(close, { shown: "in_progress", reason: "done: test" });
+    expect(stale.status).toBe(409);
+    expect((await store.show(id)).status).toBe("open");
+    expect((await post(close, { shown: "open", reason: "done: test" })).status).toBe(200);
+    expect(await store.show(id)).toMatchObject({ status: "closed", close_reason: "done: test" });
+  });
+
   it("should listen on 127.0.0.1 and nowhere else", () => {
     expect(server.server.address()).toMatchObject({ address: LOOPBACK });
     expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
@@ -305,7 +317,7 @@ describe("stopping the server", () => {
     const stopping = await start({ bdEnv: slow.env });
     const write = fetch(new URL(`/api/issues/${id}/status`, stopping.url), {
       method: "POST",
-      headers: writeHeaders(stopping),
+      headers: writeHeaders,
       body: JSON.stringify({ to: "in_progress", shown: "open" }),
     });
     await expect
@@ -330,7 +342,7 @@ describe("stopping the server", () => {
     const abort = new AbortController();
     const write = fetch(new URL(`/api/issues/${id}/status`, stopping.url), {
       method: "POST",
-      headers: writeHeaders(stopping),
+      headers: writeHeaders,
       body: JSON.stringify({ to: "in_progress", shown: "open" }),
       signal: abort.signal,
     }).catch(() => undefined);

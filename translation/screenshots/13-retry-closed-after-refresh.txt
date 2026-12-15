@@ -1,0 +1,10 @@
+ Error: The store moved from revision 6mefpk14 to jc8j036v. Nothing was written.
+
+ demo-qi7 closed
+
+demo  revision 9nsnkf7s  3 tasks
+> ◦ P1 demo-8vp Write the release notes
+  ◦ P3 demo-8zu Fix the flaky parser test
+  ◦ P3 demo-9um Filed by another session
+demo-qi7 closed
+up/down move, enter opens actions, escape closes

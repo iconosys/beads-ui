@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
+import { budget } from "../../../scripts/time-scale.mjs";
 
 const exec = promisify(execFile);
 const launcher = fileURLToPath(new URL("../bin/launch.mjs", import.meta.url));
 async function until(check: () => Promise<boolean>, failure: string) {
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + budget(3000);
   while (!(await check())) {
     if (Date.now() >= deadline) throw new Error(failure);
     await new Promise((done) => setTimeout(done, 20));
@@ -36,7 +37,7 @@ async function fixture(
     BEADS_REAL_TMUX: realTmux,
   };
   const tmux = async (...args: string[]) =>
-    (await exec(realTmux, ["-L", socket, ...args], { env, timeout: 2000 })).stdout.trim();
+    (await exec(realTmux, ["-L", socket, ...args], { env, timeout: budget(2000) })).stdout.trim();
   try {
     await writeFile(
       join(dir, "tmux"),
@@ -98,7 +99,7 @@ sys.exit(result.returncode)
           "--session",
           "cleanup-test",
         ],
-        { env, timeout: 10_000 },
+        { env, timeout: budget(10_000) },
       );
       const pane = result.stdout.trim();
       await until(
@@ -115,87 +116,105 @@ sys.exit(result.returncode)
   }
 }
 
-it("should exit only its own companion when the original composer disappears", async () => {
-  await fixture(async ({ composer, sibling, launch, tmux, panes }) => {
-    const companion = await launch();
-    const siblingPid = await tmux("display-message", "-p", "-t", sibling, "#{pane_pid}");
-    await tmux("kill-pane", "-t", composer);
-    try {
-      await until(
-        async () => !(await panes()).includes(companion),
-        "owned companion survived composer removal",
-      );
-    } finally {
-      expect(await tmux("display-message", "-p", "-t", sibling, "#{pane_pid}")).toBe(siblingPid);
-    }
-  });
-}, 12_000);
+it(
+  "should exit only its own companion when the original composer disappears",
+  async () => {
+    await fixture(async ({ composer, sibling, launch, tmux, panes }) => {
+      const companion = await launch();
+      const siblingPid = await tmux("display-message", "-p", "-t", sibling, "#{pane_pid}");
+      await tmux("kill-pane", "-t", composer);
+      try {
+        await until(
+          async () => !(await panes()).includes(companion),
+          "owned companion survived composer removal",
+        );
+      } finally {
+        expect(await tmux("display-message", "-p", "-t", sibling, "#{pane_pid}")).toBe(siblingPid);
+      }
+    });
+  },
+  budget(12_000),
+);
 
-it("should exit the old companion without touching a replacement at the same composer pane id", async () => {
-  await fixture(async ({ composer, sibling, launch, tmux, panes }) => {
-    const companion = await launch();
-    const oldPid = await tmux("display-message", "-p", "-t", composer, "#{pane_pid}");
-    expect((await readFile(`/proc/${oldPid}/stat`, "utf8")).length).toBeGreaterThan(0);
-    await tmux("respawn-pane", "-k", "-t", composer, "sleep", "20");
-    const replacementPid = await tmux("display-message", "-p", "-t", composer, "#{pane_pid}");
-    expect(replacementPid).not.toBe(oldPid);
-    try {
-      await until(
-        async () => !(await panes()).includes(companion),
-        "owned companion survived composer replacement",
-      );
-    } finally {
-      expect(await tmux("display-message", "-p", "-t", composer, "#{pane_pid}")).toBe(
-        replacementPid,
-      );
-      expect(await panes()).toContain(sibling);
-    }
-  });
-}, 12_000);
+it(
+  "should exit the old companion without touching a replacement at the same composer pane id",
+  async () => {
+    await fixture(async ({ composer, sibling, launch, tmux, panes }) => {
+      const companion = await launch();
+      const oldPid = await tmux("display-message", "-p", "-t", composer, "#{pane_pid}");
+      expect((await readFile(`/proc/${oldPid}/stat`, "utf8")).length).toBeGreaterThan(0);
+      await tmux("respawn-pane", "-k", "-t", composer, "sleep", "20");
+      const replacementPid = await tmux("display-message", "-p", "-t", composer, "#{pane_pid}");
+      expect(replacementPid).not.toBe(oldPid);
+      try {
+        await until(
+          async () => !(await panes()).includes(companion),
+          "owned companion survived composer replacement",
+        );
+      } finally {
+        expect(await tmux("display-message", "-p", "-t", composer, "#{pane_pid}")).toBe(
+          replacementPid,
+        );
+        expect(await panes()).toContain(sibling);
+      }
+    });
+  },
+  budget(12_000),
+);
 
-it("should override remain-on-exit only on its own pane and remove that pane on normal quit", async () => {
-  await fixture(async ({ composer, sibling, launch, tmux, panes }) => {
-    await tmux("set-option", "-w", "-t", composer, "remain-on-exit", "on");
-    const companion = await launch();
-    expect
-      .soft(await tmux("show-options", "-p", "-A", "-v", "-t", companion, "remain-on-exit"))
-      .toBe("off");
-    expect(await tmux("show-options", "-p", "-A", "-v", "-t", composer, "remain-on-exit")).toBe(
-      "on",
-    );
-    await tmux("send-keys", "-t", companion, "-l", "quit");
-    await tmux("send-keys", "-t", companion, "Enter");
-    try {
-      await until(
-        async () => !(await panes()).includes(companion),
-        "exited companion pane retained by inherited remain-on-exit",
-      );
-    } finally {
-      expect(await panes()).toContain(sibling);
+it(
+  "should override remain-on-exit only on its own pane and remove that pane on normal quit",
+  async () => {
+    await fixture(async ({ composer, sibling, launch, tmux, panes }) => {
+      await tmux("set-option", "-w", "-t", composer, "remain-on-exit", "on");
+      const companion = await launch();
+      expect
+        .soft(await tmux("show-options", "-p", "-A", "-v", "-t", companion, "remain-on-exit"))
+        .toBe("off");
       expect(await tmux("show-options", "-p", "-A", "-v", "-t", composer, "remain-on-exit")).toBe(
         "on",
       );
-    }
-  });
-}, 12_000);
+      await tmux("send-keys", "-t", companion, "-l", "quit");
+      await tmux("send-keys", "-t", companion, "Enter");
+      try {
+        await until(
+          async () => !(await panes()).includes(companion),
+          "exited companion pane retained by inherited remain-on-exit",
+        );
+      } finally {
+        expect(await panes()).toContain(sibling);
+        expect(await tmux("show-options", "-p", "-A", "-v", "-t", composer, "remain-on-exit")).toBe(
+          "on",
+        );
+      }
+    });
+  },
+  budget(12_000),
+);
 
-it("should treat a refused composer identity probe as unknown and leave all panes alive", async () => {
-  await fixture(async ({ dir, composer, sibling, launch, tmux, panes }) => {
-    const companion = await launch();
-    const composerPid = await tmux("display-message", "-p", "-t", composer, "#{pane_pid}");
-    await writeFile(join(dir, "unreadable"), "");
-    try {
-      await until(
-        async () =>
-          readFile(join(dir, "probe-attempt")).then(
-            () => true,
-            () => false,
-          ),
-        "companion never attempted a composer identity probe",
-      );
-    } finally {
-      expect(await panes()).toEqual(expect.arrayContaining([composer, sibling, companion]));
-      expect(await tmux("display-message", "-p", "-t", composer, "#{pane_pid}")).toBe(composerPid);
-    }
-  });
-}, 12_000);
+it(
+  "should treat a refused composer identity probe as unknown and leave all panes alive",
+  async () => {
+    await fixture(async ({ dir, composer, sibling, launch, tmux, panes }) => {
+      const companion = await launch();
+      const composerPid = await tmux("display-message", "-p", "-t", composer, "#{pane_pid}");
+      await writeFile(join(dir, "unreadable"), "");
+      try {
+        await until(
+          async () =>
+            readFile(join(dir, "probe-attempt")).then(
+              () => true,
+              () => false,
+            ),
+          "companion never attempted a composer identity probe",
+        );
+      } finally {
+        expect(await panes()).toEqual(expect.arrayContaining([composer, sibling, companion]));
+        expect(await tmux("display-message", "-p", "-t", composer, "#{pane_pid}")).toBe(
+          composerPid,
+        );
+      }
+    });
+  },
+  budget(12_000),
+);

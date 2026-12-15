@@ -1,4 +1,5 @@
 import { cascadePreviewArgv, closeArgv, deleteArgv, deletePreviewArgv } from "../argv.js";
+import { DEFAULT_CLOSE_REASON_CLASSES, validCloseReason } from "../close-reason.js";
 import type { BdArgv, DeletePreview, Issue } from "../model.js";
 import { parseBdDeletePreview } from "../parsers.js";
 import { fitBlock, truncate } from "./text.js";
@@ -20,7 +21,9 @@ export type ConfirmPhase =
   | "needs-typed-id"
   | "preview-failed"
   | "rechecking"
+  | "close-reason"
   | "closing"
+  | "close-failed"
   | "closed"
   | "deleting"
   | "deleted"
@@ -47,6 +50,7 @@ export interface ConfirmState {
   cascadeRequired: boolean;
   cascade?: DeletePreview;
   typed: string;
+  closeReasonClasses: readonly string[];
   message?: string;
 }
 
@@ -56,6 +60,8 @@ export type ConfirmEvent =
   | { type: "recheck-loaded"; exitCode: number; stdout: string; stderr: string }
   | { type: "typed"; text: string }
   | { type: "close-instead" }
+  | { type: "close-class"; name: string }
+  | { type: "submit-close"; reason: string }
   | { type: "delete" }
   | { type: "close-finished"; exitCode: number; message: string }
   | { type: "delete-finished"; exitCode: number; message: string };
@@ -90,7 +96,11 @@ function dependentsOf(id: string, issues: readonly Issue[]): DependentView[] {
   }));
 }
 
-export function openDeleteConfirm(issue: Issue, issues: readonly Issue[]): ConfirmState {
+export function openDeleteConfirm(
+  issue: Issue,
+  issues: readonly Issue[],
+  closeReasonClasses: readonly string[] = DEFAULT_CLOSE_REASON_CLASSES,
+): ConfirmState {
   return {
     phase: "previewing",
     issueId: issue.id,
@@ -101,6 +111,7 @@ export function openDeleteConfirm(issue: Issue, issues: readonly Issue[]): Confi
     dependents: dependentsOf(issue.id, issues),
     cascadeRequired: false,
     typed: "",
+    closeReasonClasses,
   };
 }
 
@@ -193,11 +204,27 @@ export function reduceConfirm(state: ConfirmState, event: ConfirmEvent): Confirm
       if (state.phase !== "rechecking") return state;
       return state.cascadeRequired ? recheckCascade(state, event) : recheckLeaf(state, event);
     case "typed":
-      if (state.phase !== "needs-typed-id") return state;
+      if (state.phase !== "needs-typed-id" && state.phase !== "close-reason") return state;
       return { ...state, typed: event.text };
-    case "close-instead":
+    case "close-instead": {
       if (!BEFORE_WRITE.includes(state.phase)) return state;
-      return { ...state, phase: "closing" };
+      const classes = state.closeReasonClasses;
+      const first = classes.includes("done") ? "done" : classes[0];
+      return { ...state, phase: "close-reason", typed: `${first}: ` };
+    }
+    case "close-class":
+      if (state.phase !== "close-reason" || !state.closeReasonClasses.includes(event.name)) {
+        return state;
+      }
+      return { ...state, typed: `${event.name}: ` };
+    case "submit-close":
+      if (
+        state.phase !== "close-reason" ||
+        !validCloseReason(event.reason, state.closeReasonClasses)
+      ) {
+        return state;
+      }
+      return { ...state, phase: "closing", typed: event.reason.trim() };
     case "delete":
       if (!deleteEnabled(state)) return state;
       return { ...state, phase: "rechecking" };
@@ -207,7 +234,7 @@ export function reduceConfirm(state: ConfirmState, event: ConfirmEvent): Confirm
         ? { ...state, phase: "closed", message: `${state.confirmToken} closed` }
         : {
             ...state,
-            phase: "failed",
+            phase: "close-failed",
             message: `bd close failed (exit ${event.exitCode}): ${event.message}`,
           };
     case "delete-finished":
@@ -223,7 +250,7 @@ export function reduceConfirm(state: ConfirmState, event: ConfirmEvent): Confirm
 }
 
 /** The bd command the surface runs for the current phase, if any. */
-export function nextCommand(state: ConfirmState): BdArgv | undefined {
+export function nextCommand(state: ConfirmState, ifRevision?: string): BdArgv | undefined {
   switch (state.phase) {
     case "previewing":
       return deletePreviewArgv(state.issueId);
@@ -234,7 +261,7 @@ export function nextCommand(state: ConfirmState): BdArgv | undefined {
         ? cascadePreviewArgv(state.issueId)
         : deletePreviewArgv(state.issueId);
     case "closing":
-      return closeArgv(state.issueId);
+      return closeArgv(state.issueId, state.typed, ifRevision);
     case "deleting":
       return deleteArgv(state.issueId, { cascade: state.cascadeRequired });
     default:

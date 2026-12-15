@@ -99,7 +99,7 @@ export function SprintView(props: SprintViewProps) {
         ))}
       </nav>
       <div className="bu-sprint-head">
-        <h1 className="bu-sprint-title">{heading}</h1>
+        <h2 className="bu-sprint-title">{heading}</h2>
         {view.sprint !== undefined && (view.sprint.startsAt ?? view.sprint.dueAt) !== undefined && (
           <p className="bu-dim">
             {view.sprint.startsAt?.slice(0, 10) ?? "no start"} to{" "}

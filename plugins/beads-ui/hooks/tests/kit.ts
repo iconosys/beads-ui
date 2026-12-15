@@ -1,4 +1,5 @@
 import { test as kitTest } from "claude-code/testing";
+import { TIME_SCALE } from "../../time-scale.generated.js";
 
 /**
  * The hooks tests' default per-test timeout, measured on host-c (16 cores) on 2026-10-24.
@@ -20,8 +21,23 @@ import { test as kitTest } from "claude-code/testing";
  */
 export const HOOKS_TIMEOUT_MS = 20_000;
 
-/** The kit's `test`, with HOOKS_TIMEOUT_MS when the test names no options of its own. */
+/** `ms` times the time scale scripts/plugin-test.mjs measured before this file ran. */
+const scaled = (ms: number) => Math.round(ms * TIME_SCALE);
+
+/**
+ * The kit's `test`, with HOOKS_TIMEOUT_MS when the test names no options of its own, and every
+ * timeout times the time scale.
+ */
 export const test: typeof kitTest = (name, ...rest) => {
-  if (rest.length === 1) kitTest(name, { timeoutMs: HOOKS_TIMEOUT_MS }, rest[0]);
-  else kitTest(name, ...rest);
+  if (rest.length === 1) kitTest(name, { timeoutMs: scaled(HOOKS_TIMEOUT_MS) }, rest[0]);
+  else {
+    const [options, body] = rest;
+    kitTest(
+      name,
+      options.timeoutMs === undefined
+        ? options
+        : { ...options, timeoutMs: scaled(options.timeoutMs) },
+      body,
+    );
+  }
 };

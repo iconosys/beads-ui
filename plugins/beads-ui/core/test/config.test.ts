@@ -66,7 +66,13 @@ describe("parseToml", () => {
 describe("resolveConfig", () => {
   test("should use the design's defaults when no file exists", () => {
     expect(resolveConfig(undefined, "/work")).toEqual({
-      config: { idPolicy: "auto", refreshSeconds: 10, softWipLimit: { in_progress: 5 } },
+      config: {
+        idPolicy: "auto",
+        refreshSeconds: 10,
+        backoffMaxSeconds: 300,
+        softWipLimit: { in_progress: 5 },
+        closeReasonClasses: ["done", "superseded", "duplicate", "stale", "rejected"],
+      },
       problems: [],
     });
   });
@@ -87,7 +93,9 @@ soft_wip_limit = { in_progress = 3, review = 2 }
     expect(resolveConfig(text, "/work").config).toEqual({
       idPolicy: "off",
       refreshSeconds: 10,
+      backoffMaxSeconds: 300,
       softWipLimit: { in_progress: 3, review: 2 },
+      closeReasonClasses: DEFAULT_CONFIG.closeReasonClasses,
     });
     expect(resolveConfig(text, "/elsewhere").config.idPolicy).toBe("fleet-slug");
     expect(resolveConfig(text, "/elsewhere").config.refreshSeconds).toBe(30);
@@ -104,6 +112,24 @@ soft_wip_limit = { in_progress = 3, review = 2 }
       'id_policy "always" is not one of auto, fleet-slug, off; using auto',
       "refresh_seconds 2 is below 10; using 10",
     ]);
+  });
+
+  test("should read backoff_max_seconds, keep it no lower than refresh_seconds and name a bad value", () => {
+    const read = (lines: string) => resolveConfig(`[stores.default]\n${lines}`, "/work");
+
+    expect(read("backoff_max_seconds = 120\n").config.backoffMaxSeconds).toBe(120);
+    expect(read("refresh_seconds = 600\n")).toEqual({
+      config: { ...DEFAULT_CONFIG, refreshSeconds: 600, backoffMaxSeconds: 600 },
+      problems: [],
+    });
+    expect(read("refresh_seconds = 30\nbackoff_max_seconds = 20\n")).toEqual({
+      config: { ...DEFAULT_CONFIG, refreshSeconds: 30, backoffMaxSeconds: 30 },
+      problems: ["backoff_max_seconds 20 is below refresh_seconds; using 30"],
+    });
+    expect(read('backoff_max_seconds = "5m"\n')).toEqual({
+      config: DEFAULT_CONFIG,
+      problems: ["backoff_max_seconds must be a whole number of seconds; using 300"],
+    });
   });
 
   test("should fall back to every default and name the line when the file does not parse", () => {

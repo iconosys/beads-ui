@@ -14,15 +14,16 @@ import {
   WEB_RANK_DEFAULT,
 } from "@beads-ui/core";
 import { DEFAULT_QUEUE_WAIT_SECONDS } from "./bd-queue.ts";
+import { DEFAULT_BD_CALL_TIMEOUT_SECONDS } from "./bd-timeout.ts";
 
-/** The address the server binds unless `[web] host` names another, which needs `[auth]`. */
+/** The default loopback address. */
 export const LOOPBACK = "127.0.0.1";
 export const DEFAULT_PORT = 4810;
 export const DEFAULT_PROBE_TIMEOUT_SECONDS = 60;
 export const DEFAULT_PROBE_INTERVAL_SECONDS = 1;
 
 export interface WebConfig extends BeadsUiConfig {
-  /** `[web] host`, when the file sets one; beyond loopback only with a valid `[auth]` table. */
+  /** `[web] host`, when the file sets one; only loopback addresses are accepted. */
   host?: string;
   /** `[web] port`, when the file sets one. */
   port?: number;
@@ -48,13 +49,15 @@ export interface WebConfig extends BeadsUiConfig {
    * it answers a failure naming the wait (bd-queue.ts); DEFAULT_QUEUE_WAIT_SECONDS when unset.
    */
   bdQueueWaitSeconds: number;
+  bdCallTimeoutSeconds: number;
   /**
-   * `[web] service_probe_timeout_seconds`: how long `install-service --enable` waits for the
-   * started service to answer its health probe; DEFAULT_PROBE_TIMEOUT_SECONDS when unset.
+   * `[web] service_probe_timeout_seconds`: how long `update` waits for a health response;
+   * DEFAULT_PROBE_TIMEOUT_SECONDS when unset.
    */
   serviceProbeTimeoutSeconds: number;
   /** `[web] service_probe_interval_seconds`: the wait between probes; DEFAULT_PROBE_INTERVAL_SECONDS when unset. */
   serviceProbeIntervalSeconds: number;
+  tailscaleServe: boolean;
   /** The file the settings came from, or undefined when no candidate exists. */
   source?: string;
   /** One line per setting the file got wrong; the default stands for each. */
@@ -125,8 +128,10 @@ export async function readWebConfig(repoRoot: string, env: ConfigEnv): Promise<W
     ...base.config,
     rank: rank.rank,
     bdQueueWaitSeconds: DEFAULT_QUEUE_WAIT_SECONDS,
+    bdCallTimeoutSeconds: DEFAULT_BD_CALL_TIMEOUT_SECONDS,
     serviceProbeTimeoutSeconds: DEFAULT_PROBE_TIMEOUT_SECONDS,
     serviceProbeIntervalSeconds: DEFAULT_PROBE_INTERVAL_SECONDS,
+    tailscaleServe: true,
     problems: [
       ...base.problems,
       ...rank.problems,
@@ -144,6 +149,13 @@ export async function readWebConfig(repoRoot: string, env: ConfigEnv): Promise<W
   const queueWait = resolveBdQueueWait(text);
   config.problems.push(...queueWait.problems);
   if (queueWait.seconds !== undefined) config.bdQueueWaitSeconds = queueWait.seconds;
+  const callTimeout = resolveWebSeconds(
+    text,
+    "bd_call_timeout_seconds",
+    DEFAULT_BD_CALL_TIMEOUT_SECONDS,
+  );
+  config.problems.push(...callTimeout.problems);
+  if (callTimeout.seconds !== undefined) config.bdCallTimeoutSeconds = callTimeout.seconds;
   const probeTimeout = resolveWebSeconds(
     text,
     "service_probe_timeout_seconds",
@@ -167,6 +179,9 @@ export async function readWebConfig(repoRoot: string, env: ConfigEnv): Promise<W
   const review = resolveReview(userText);
   config.problems.push(...review.problems);
   if (review.command !== undefined) config.reviewCommand = review.command;
+  const tailscale = resolveTailscaleServe(userText);
+  config.problems.push(...tailscale.problems);
+  if (tailscale.serve !== undefined) config.tailscaleServe = tailscale.serve;
   if (found !== undefined) config.source = found[0];
   return config;
 }
@@ -246,6 +261,26 @@ export function resolveHandoff(text: string | undefined): {
   return { receivers: [...receivers] as string[], problems };
 }
 
-/** Whether `host` is a loopback address: anything else needs the whole `[auth]` table. */
 export const isLoopback = (host: string): boolean =>
   host === LOOPBACK || host === "localhost" || host === "::1";
+
+export function resolveTailscaleServe(text: string | undefined): {
+  serve?: boolean;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  if (text === undefined) return { problems };
+  const parsed = parseToml(text);
+  if (!parsed.ok) return { problems };
+  const table = parsed.value.web;
+  if (typeof table !== "object" || table === null || Array.isArray(table)) return { problems };
+  const value = (table as Record<string, unknown>).tailscale_serve;
+  if (value === undefined) return { problems };
+  if (typeof value !== "boolean") {
+    problems.push(
+      `web.tailscale_serve must be true or false, not ${JSON.stringify(value)}; using true`,
+    );
+    return { problems };
+  }
+  return { serve: value, problems };
+}

@@ -4,6 +4,7 @@ export type { BacklogProps } from "./Backlog.tsx";
 export { Backlog } from "./Backlog.tsx";
 export type { BoardProps } from "./Board.tsx";
 export { Board, dropOutcome } from "./Board.tsx";
+export { CloseIssueDialog } from "./CloseIssueDialog.tsx";
 export type { CommandPaletteProps, PaletteCommand } from "./CommandPalette.tsx";
 export { CommandPalette, isPaletteChord, usePaletteChord } from "./CommandPalette.tsx";
 export type { PromptComposerProps } from "./composer/PromptComposer.tsx";
@@ -25,6 +26,12 @@ export type { IssueLinksProps } from "./detail/IssueLinks.tsx";
 export { IssueLinks } from "./detail/IssueLinks.tsx";
 export type { MarkdownProps } from "./detail/Markdown.tsx";
 export { LINK_SCHEMES, Markdown, safeHref } from "./detail/Markdown.tsx";
+export type {
+  HostedSessionRow,
+  HostedSessionsProps,
+  HostedStatusView,
+} from "./HostedSessions.tsx";
+export { HostedSessions } from "./HostedSessions.tsx";
 export type { IssueDetailProps, ReadFailure } from "./IssueDetail.tsx";
 export { IssueDetail } from "./IssueDetail.tsx";
 export type { PriorityEditProps, StatusEditProps } from "./inline-edit/fields.tsx";

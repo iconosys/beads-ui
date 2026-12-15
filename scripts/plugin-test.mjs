@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { testJobs } from "./test-jobs.mjs";
+import { timeScale, writeModScale } from "./time-scale.mjs";
 
 const REPORT_PREFIX = "claude-plugin-test-report ";
 const TEST_FILE = /\.test\.tsx?$/;
@@ -19,6 +20,7 @@ function testFiles(dir) {
 }
 
 function runFile(file, modDir) {
+  writeModScale(modDir);
   return new Promise((done) => {
     const child = spawn("claude", ["plugin", "test", "--file", file, modDir], {
       stdio: ["ignore", "pipe", "pipe"],
@@ -55,6 +57,7 @@ async function main() {
   let jobs;
   try {
     jobs = testJobs();
+    timeScale();
   } catch (error) {
     console.error(error.message);
     return 2;

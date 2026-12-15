@@ -13,7 +13,6 @@ import {
   runCli,
   SAME_ORIGIN_WRITE,
   send,
-  signIn,
 } from "./auth-env.ts";
 import { createStore, type TestStore } from "./store.ts";
 
@@ -23,7 +22,6 @@ const HOST = "host-b";
 let store: TestStore;
 let env: HostEnv;
 let server: RunningServer;
-let cookie: string;
 let tools: string;
 let token: string;
 let count = 0;
@@ -69,11 +67,11 @@ async function calls(name: string): Promise<{ args: string[] }[]> {
 const flag = (call: { args: string[] } | undefined, name: string) =>
   call?.args[call.args.indexOf(name) + 1];
 
-const get = (path: string): Promise<Reply> => send(server, path, { headers: { cookie } });
+const get = (path: string): Promise<Reply> => send(server, path);
 const post = (path: string, body: unknown): Promise<Reply> =>
   send(server, path, {
     method: "POST",
-    headers: { ...SAME_ORIGIN_WRITE, cookie },
+    headers: SAME_ORIGIN_WRITE,
     body: JSON.stringify(body),
   });
 const receiver = (path: string, body?: unknown) =>
@@ -139,7 +137,6 @@ beforeAll(async () => {
   await writeFile(join(clientDir, "index.html"), "<!doctype html><title>client</title>");
   token = (await runCli(env, store.dir, ["issue-receiver-token", HOST])).stdout.trim();
   server = await startServer({ repoRoot: store.dir, port: 0, clientDir, configEnv: env.configEnv });
-  cookie = await signIn(server);
 });
 
 beforeEach(async () => {

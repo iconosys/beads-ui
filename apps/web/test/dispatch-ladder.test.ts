@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { budget } from "../../../scripts/time-scale.mjs";
 import { type RunningServer, startServer } from "../server/server.ts";
 import {
   type HostEnv,
@@ -13,7 +14,6 @@ import {
   runCli,
   SAME_ORIGIN_WRITE,
   send,
-  signIn,
 } from "./auth-env.ts";
 import { createStore, type TestStore } from "./store.ts";
 
@@ -25,7 +25,6 @@ const HOST = "host-b";
 let store: TestStore;
 let env: HostEnv;
 let server: RunningServer;
-let cookie: string;
 let tools: string;
 let heldDir: string;
 let token: string;
@@ -109,11 +108,11 @@ async function calls(name: string): Promise<Call[]> {
 }
 const flag = (call: Call | undefined, name: string) => call?.args[call.args.indexOf(name) + 1];
 
-const get = (path: string): Promise<Reply> => send(server, path, { headers: { cookie } });
+const get = (path: string): Promise<Reply> => send(server, path);
 const post = (path: string, body: unknown): Promise<Reply> =>
   send(server, path, {
     method: "POST",
-    headers: { ...SAME_ORIGIN_WRITE, cookie },
+    headers: SAME_ORIGIN_WRITE,
     body: JSON.stringify(body),
   });
 const receiver = (path: string, body?: unknown) =>
@@ -168,8 +167,9 @@ const listed = async (owner: string) =>
 
 const settle = () => server.ladder.idle();
 const inAnHour = () => new Date(Date.now() + 3_600_000).toISOString();
+const WINDOW_S = Math.ceil(budget(10_000) / 1000);
 const waitFor = <T>(check: () => Promise<T>) =>
-  vi.waitFor(check, { timeout: 20_000, interval: 100 });
+  vi.waitFor(check, { timeout: budget(20_000), interval: 100 });
 
 beforeAll(async () => {
   store = await createStore("ladder");
@@ -190,7 +190,6 @@ beforeAll(async () => {
     configEnv: env.configEnv,
     sweepMs: 200,
   });
-  cookie = await signIn(server);
 });
 
 beforeEach(async () => {
@@ -235,13 +234,13 @@ describe("rung 1, Agent Mail through the notifier (T-W2.1)", () => {
   });
 
   it("should show every dispatch of a coalesced event, and try no rung 3 for any, when the shown receipt names only the first id", async () => {
-    await env.write(config({ coalesce: 10, shownWithin: 5 }));
+    await env.write(config({ coalesce: WINDOW_S, shownWithin: 5 }));
     const { id, owner } = await ownedTask();
     const first = await prompt(id, "One");
     const started = Date.now();
     const second = await prompt(id, "Two");
     const third = await prompt(id, "Three");
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(WINDOW_S * 1000);
     await waitFor(async () => expect(await calls("agent-mail")).toHaveLength(1));
     const reply = await receiver(`/dispatches/${first}/shown`, { session: owner });
     expect(reply.status).toBe(204);
@@ -256,13 +255,13 @@ describe("rung 1, Agent Mail through the notifier (T-W2.1)", () => {
   });
 
   it("should show every dispatch of a coalesced event when the shown receipt arrives while its carrier is still running", async () => {
-    await env.write(config({ coalesce: 10, shownWithin: 5 }));
+    await env.write(config({ coalesce: WINDOW_S, shownWithin: 5 }));
     await writeFile(join(tools, "agent-mail.delay-ms"), "3000");
     const { id, owner } = await ownedTask();
     const first = await prompt(id, "One");
     const started = Date.now();
     const second = await prompt(id, "Two");
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(WINDOW_S * 1000);
     await waitFor(async () => expect(await calls("agent-mail")).toHaveLength(1));
     const reply = await receiver(`/dispatches/${first}/shown`, { session: owner });
     expect(reply.status).toBe(204);
@@ -272,12 +271,12 @@ describe("rung 1, Agent Mail through the notifier (T-W2.1)", () => {
   });
 
   it("should show no dispatch of a coalesced event when the shown receipt comes from another session", async () => {
-    await env.write(config({ coalesce: 10 }));
+    await env.write(config({ coalesce: WINDOW_S }));
     const { id } = await ownedTask();
     const first = await prompt(id, "One");
     const started = Date.now();
     const second = await prompt(id, "Two");
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(WINDOW_S * 1000);
     await waitFor(async () => expect(await calls("agent-mail")).toHaveLength(1));
     const reply = await receiver(`/dispatches/${first}/shown`, { session: "someone-else" });
     expect(reply.status).toBe(404);
@@ -444,12 +443,12 @@ describe("the kill switch and an unreadable policy (T-W2.1)", () => {
 
 describe("coalescing and the rate cap (T-W2.1)", () => {
   it("should deliver two dispatches to one session written within coalesce_window_s as one event", async () => {
-    await env.write(config({ coalesce: 10 }));
+    await env.write(config({ coalesce: WINDOW_S }));
     const { id, owner } = await ownedTask();
     const started = Date.now();
     const first = await prompt(id, "One");
     const second = await prompt(id, "Two");
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(WINDOW_S * 1000);
     expect(await calls("agent-mail")).toEqual([]);
     await waitFor(async () => expect(await calls("agent-mail")).toHaveLength(1));
     await settle();

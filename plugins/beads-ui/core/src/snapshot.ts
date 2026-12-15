@@ -200,7 +200,9 @@ export function storeSnapshotOf(
  * Where one store's board snapshot stands, in the host snapshot. `head` is the store's Dolt commit
  * when its issues were last read, `checkedAt` when that head was last confirmed current. A store
  * whose snapshot would pass BOARD_MAX_BYTES, or could not be read, has `ok: false` and why, and a
- * session's pane reads that store itself.
+ * session's pane reads that store itself. `paneReads` marks the first kind: the refresher hands the
+ * store to the pane for good, so the pane reads it at its own pace. A store the refresher could not
+ * read is one it will try again, so the pane spaces its own reads out meanwhile.
  */
 export type BoardEntry =
   | {
@@ -212,7 +214,7 @@ export type BoardEntry =
       checkedAt: number;
       bytes: number;
     }
-  | { path: string; ok: false; checkedAt: number; error: string };
+  | { path: string; ok: false; checkedAt: number; error: string; paneReads?: true };
 
 /** The host snapshot the refresher writes once a minute, by write-to-temp then rename. */
 export interface HostSnapshot {
@@ -247,8 +249,8 @@ function storeOf(value: unknown): StoreSnapshot | undefined {
   if (value.ok === true && countTable(value.statuses) && countTable(value.done)) {
     return { ...base, ok: true, statuses: value.statuses, done: value.done };
   }
-  if (value.ok === false && typeof value.error === "string") {
-    return { ...base, ok: false, error: value.error };
+  if (value.ok === false && (value.error === undefined || typeof value.error === "string")) {
+    return { ...base, ok: false, error: value.error ?? "" };
   }
   return undefined;
 }
@@ -308,7 +310,10 @@ function boardEntryOf(value: unknown): BoardEntry | undefined {
     return { path, ok: true, file, head, readAt, checkedAt, bytes };
   }
   if (value.ok === false && typeof value.error === "string") {
-    return { path: value.path, ok: false, checkedAt: value.checkedAt, error: value.error };
+    const failed = { path: value.path, ok: false as const, checkedAt: value.checkedAt };
+    return value.paneReads === true
+      ? { ...failed, error: value.error, paneReads: true }
+      : { ...failed, error: value.error };
   }
   return undefined;
 }

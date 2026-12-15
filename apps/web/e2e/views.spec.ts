@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { card, expect, test, written } from "./fixtures.ts";
+import { card, column, expect, test, written } from "./fixtures.ts";
 
 /** The next write the page sends to one of an issue's W1 routes. */
 const sent = (page: Page, id: string, kind: "sprint" | "owner" | "list-rank") =>
@@ -31,6 +31,12 @@ const queueRead = async (page: Page) => {
 
 const press = (target: Locator, touch: boolean) => (touch ? target.tap() : target.click());
 
+async function showCardActions(issue: Locator, touch: boolean) {
+  await expect(issue).toBeVisible();
+  const details = issue.getByRole("button", { name: "Card details and actions" });
+  if (await details.isVisible()) await press(details, touch);
+}
+
 const labelsOf = async (app: { store: { bd(...args: string[]): Promise<string> } }, id: string) =>
   (JSON.parse(await app.store.bd("show", id, "--json")) as [{ labels?: string[] }])[0].labels ?? [];
 
@@ -50,7 +56,7 @@ test.describe("the Sprint view", () => {
     const closed = JSON.parse(
       await app.store.bd("create", "Sprint s0", "-t", "milestone", "--json"),
     ) as { id: string };
-    await app.store.bd("close", closed.id);
+    await app.store.bd("close", closed.id, "--reason", "done: e2e fixture");
 
     await page.goto(`${app.url}sprints`);
     const picker = page.getByRole("navigation", { name: "Sprints" });
@@ -82,7 +88,7 @@ test.describe("the Sprint view", () => {
     const id = await app.store.create("Goes into the sprint");
     await page.goto(`${app.url}sprints`);
 
-    await press(card(page, id).getByRole("button", { name: `Move ${id} to` }), isMobile);
+    await press(card(page, id).getByRole("button", { name: `Move to, ${id}` }), isMobile);
     const write = sent(page, id, "sprint");
     await press(page.getByRole("menuitem", { name: "Sprint s1" }), isMobile);
 
@@ -133,10 +139,15 @@ test.describe("the Sprint view", () => {
 });
 
 test.describe("inline edits", () => {
-  test("should write a card's priority in place and show the new value", async ({ app, page }) => {
+  test("should write a card's priority in place and show the new value", async ({
+    app,
+    page,
+    isMobile,
+  }) => {
     const id = await app.store.create("Edited on its card", { priority: 2 });
     await page.goto(app.url);
 
+    await showCardActions(card(page, id), isMobile);
     const picker = card(page, id).getByRole("combobox", { name: `Priority of ${id}` });
     const write = written(page, id, "priority");
     await picker.selectOption("0");
@@ -149,9 +160,11 @@ test.describe("inline edits", () => {
   test("should roll back to the stored value and name the field when the write is a conflict", async ({
     app,
     page,
+    isMobile,
   }) => {
     const id = await app.store.create("Changed elsewhere", { priority: 2 });
     await page.goto(app.url);
+    await showCardActions(card(page, id), isMobile);
     const picker = card(page, id).getByRole("combobox", { name: `Priority of ${id}` });
     await expect(picker).toHaveValue("2");
     await app.store.bd("update", id, "--status", "in_progress");
@@ -162,6 +175,8 @@ test.describe("inline edits", () => {
     expect((await write).status()).toBe(409);
     const toast = page.locator(".bu-toast[data-kind='conflict']");
     await expect(toast).toContainText("Priority not written: changed elsewhere");
+    await expect(column(page, "in_progress").locator(`[data-card-id="${id}"]`)).toBeVisible();
+    await showCardActions(card(page, id), isMobile);
     await expect(card(page, id).getByRole("combobox", { name: `Priority of ${id}` })).toHaveValue(
       "2",
     );
@@ -178,7 +193,11 @@ test.describe("inline edits", () => {
     const id = await app.store.create("Needs an owner");
     await page.goto(app.url);
 
-    await press(card(page, id).getByRole("button", { name: /Owner of .*: none/ }), isMobile);
+    await showCardActions(card(page, id), isMobile);
+    await press(
+      card(page, id).getByRole("button", { name: /^Unassigned\. Change owner of / }),
+      isMobile,
+    );
     await expect(page.getByText("From the store's assignees")).toBeVisible();
     const write = sent(page, id, "owner");
     await press(page.getByRole("menuitem", { name: "session-a" }), isMobile);
@@ -186,7 +205,7 @@ test.describe("inline edits", () => {
     expect((await write).status()).toBe(200);
     expect(await assigneeOf(app, id)).toBe("session-a");
     await expect(
-      card(page, id).getByRole("button", { name: /Owner of .*: session-a/ }),
+      card(page, id).getByRole("button", { name: /^session-a\. Change owner of / }),
     ).toBeVisible();
   });
 
@@ -201,14 +220,14 @@ test.describe("inline edits", () => {
     await page.goto(`${app.url}backlog`);
 
     const row = page.locator(`tr[data-row-id="${id}"]`);
-    await press(row.getByRole("button", { name: /Owner of .*: none/ }), isMobile);
+    await press(row.getByRole("button", { name: /^Unassigned\. Change owner of / }), isMobile);
     await expect(page.getByText("From the store's assignees")).toBeVisible();
     const write = sent(page, id, "owner");
     await press(page.getByRole("menuitem", { name: "session-a" }), isMobile);
 
     expect((await write).status()).toBe(200);
     expect(await assigneeOf(app, id)).toBe("session-a");
-    await expect(row.getByRole("button", { name: /Owner of .*: session-a/ })).toBeVisible();
+    await expect(row.getByRole("button", { name: /^session-a\. Change owner of / })).toBeVisible();
   });
 
   test("should reorder a backlog row by its Down button, writing a key between its neighbours", async ({
@@ -291,7 +310,7 @@ test.describe("the Queue view", () => {
   });
 
   test("should encode a filter in the URL and show the same list when that URL is opened", async ({
-    signedIn: app,
+    unopened: app,
     page,
   }) => {
     const repo = basename(app.store.dir);

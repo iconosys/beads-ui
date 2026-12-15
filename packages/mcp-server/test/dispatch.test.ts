@@ -194,9 +194,9 @@ describe("delivery of an MCP dispatch (W4)", () => {
       expect(flag(mail, "--subject")).toBe(`beads-ui dispatch ${dispatch}`);
     });
     await waitFor(async () => {
-      const status = (
-        await send(world.server, `/api/dispatch/${dispatch}`, { headers: { cookie: world.cookie } })
-      ).json() as { ladder: { rungs: { rung: string; outcome: string }[] } };
+      const status = (await send(world.server, `/api/dispatch/${dispatch}`)).json() as {
+        ladder: { rungs: { rung: string; outcome: string }[] };
+      };
       expect(status.ladder.rungs[0]).toMatchObject({ rung: "agent-mail", outcome: "sent" });
     });
   });
@@ -217,26 +217,30 @@ describe("a host that does not advertise the app capability (W4)", () => {
     ).rejects.toThrow(/disabled/);
     expect(await listed(owner)).toEqual([]);
 
-    const waiting = (
-      await send(world.server, "/api/drafts", { headers: { cookie: world.cookie } })
-    ).json() as { drafts: { id: string; text: string }[] };
+    const waiting = (await send(world.server, "/api/drafts")).json() as {
+      drafts: { id: string; text: string }[];
+    };
     expect(waiting.drafts.find((one) => one.id === draftId)?.text).toBe("From a text host");
     const confirmed = await send(world.server, `/api/drafts/${draftId}/confirm`, {
       method: "POST",
-      headers: { ...SAME_ORIGIN_WRITE, cookie: world.cookie },
+      headers: SAME_ORIGIN_WRITE,
       body: "{}",
     });
     expect(confirmed.status, confirmed.text).toBe(201);
     expect((await listed(owner)).map((record) => record.task.id)).toEqual([id]);
   });
 
-  it("should refuse a confirm from the web app without the browser session's write headers", async () => {
+  it("should refuse a confirm from the web app without the same-origin write headers", async () => {
     const { id, repo } = await ownedTask();
-    const drafted = await call(text, DRAFT_TOOL, { repo, task: id, text: "Needs the session" });
+    const drafted = await call(text, DRAFT_TOOL, {
+      repo,
+      task: id,
+      text: "Needs same-origin headers",
+    });
     const draftId = (drafted.structuredContent as { draft: { id: string } }).draft.id;
     const forged = await send(world.server, `/api/drafts/${draftId}/confirm`, {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: world.cookie },
+      headers: { "content-type": "application/json" },
       body: "{}",
     });
     expect(forged.status).toBe(403);

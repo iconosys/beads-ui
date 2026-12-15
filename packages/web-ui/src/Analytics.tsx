@@ -185,9 +185,9 @@ export function Analytics(props: AnalyticsProps) {
   const oldest = view.aging[0];
   return (
     <section className="bu-analytics" aria-labelledby="bu-analytics-title">
-      <h1 id="bu-analytics-title" className="bu-view-title">
+      <h2 id="bu-analytics-title" className="bu-view-title">
         Analytics
-      </h1>
+      </h2>
       <div className="bu-analytics-controls">
         <label>
           Weeks{" "}

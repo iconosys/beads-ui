@@ -1,5 +1,6 @@
 import type { Page, Screen } from "@sergeiwallace/frontend-test-harness";
 import { boardHtml } from "../../../../../packages/mcp-server/src/view.ts";
+import { budget } from "../../budget.ts";
 
 /**
  * Hosts the MCP App's board view (`ui://beads-ui/board`) in a sandboxed iframe under a minimal
@@ -63,9 +64,13 @@ export const MCP_APP_SCREEN: Screen<unknown> = {
         (window as unknown as { hostReady?: boolean }).hostReady === true ||
         document.getElementById("app") !== null,
       undefined,
-      { timeout: 30_000 },
+      { timeout: budget(30_000) },
     );
-    await page.frameLocator("#app").locator("body *").first().waitFor({ timeout: 30_000 });
+    await page
+      .frameLocator("#app")
+      .locator("body *")
+      .first()
+      .waitFor({ timeout: budget(30_000) });
     return "content";
   },
   landmarks: { frame: (page) => page.locator("#app") },

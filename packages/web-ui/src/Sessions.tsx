@@ -34,9 +34,9 @@ export function Sessions(props: SessionsProps) {
   const live = view.liveness === "available";
   return (
     <section className="bu-sessions" aria-labelledby="bu-sessions-title">
-      <h1 id="bu-sessions-title" className="bu-view-title">
+      <h2 id="bu-sessions-title" className="bu-view-title">
         Sessions
-      </h1>
+      </h2>
       {props.queueError !== undefined && (
         <p className="bu-read-error" role="alert">
           <strong>{props.queueError.source}</strong> failed: {props.queueError.message}. Showing the

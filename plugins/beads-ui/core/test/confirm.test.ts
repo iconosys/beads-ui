@@ -136,9 +136,20 @@ describe("the delete confirmation", () => {
   });
 
   test("should run bd close and never bd delete when Close instead is chosen", () => {
-    const closing = reduceConfirm(atTypedId(), { type: "close-instead" });
+    const closing = run(
+      atTypedId(),
+      { type: "close-instead" },
+      { type: "submit-close", reason: "done: test" },
+    );
 
-    expect(nextCommand(closing)).toEqual(["bd", "close", "BU-mg2.3", "--json"]);
+    expect(nextCommand(closing)).toEqual([
+      "bd",
+      "close",
+      "BU-mg2.3",
+      "--reason",
+      "done: test",
+      "--json",
+    ]);
     const closed = run(
       closing,
       { type: "close-finished", exitCode: 0, message: "" },
@@ -168,12 +179,11 @@ describe("the delete confirmation", () => {
   });
 
   test("should allow Close instead before the preview has loaded", () => {
-    expect(nextCommand(reduceConfirm(openFor("BU-2zw"), { type: "close-instead" }))).toEqual([
-      "bd",
-      "close",
-      "BU-2zw",
-      "--json",
-    ]);
+    const choosing = reduceConfirm(openFor("BU-2zw"), { type: "close-instead" });
+    expect(nextCommand(choosing)).toBeUndefined();
+    expect(
+      nextCommand(reduceConfirm(choosing, { type: "submit-close", reason: "done: test" })),
+    ).toEqual(["bd", "close", "BU-2zw", "--reason", "done: test", "--json"]);
   });
 
   test("should keep Delete disabled and Close instead open when the dry run fails otherwise", () => {

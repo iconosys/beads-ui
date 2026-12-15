@@ -9,7 +9,7 @@ import {
   STORE_INVENTORY_FILE,
   storeName,
 } from "@beads-ui/core";
-import { type BdClient, createBdClient } from "@sergeiwallace/beads-ui-bd-node";
+import type { BdClient } from "@sergeiwallace/beads-ui-bd-node";
 import {
   type AllowlistHealth,
   ambiguousLine,
@@ -18,6 +18,7 @@ import {
   StoreClosed,
 } from "./allowlist.ts";
 import { DEFAULT_QUEUE_WAIT_SECONDS, queuedBd } from "./bd-queue.ts";
+import { DEFAULT_BD_CALL_TIMEOUT_SECONDS, timedBd } from "./bd-timeout.ts";
 import type { ConfigEnv } from "./config.ts";
 
 const exec = promisify(execFile);
@@ -144,12 +145,14 @@ export interface OpenStore {
   repository: string;
   /** The directory bd runs in. */
   path: string;
+  /** Its origin remote as host then path segments, when it has one. */
+  remote?: readonly string[];
   bd: BdClient;
 }
 
 /** What one reading of the allowlist and the host's stores found. */
 export interface RegistryReading {
-  open: { repository: string; path: string }[];
+  open: { repository: string; path: string; remote?: readonly string[] }[];
   /** Why no store is open, while none is. */
   closed?: string;
   /** The open store the directory the server started in reads, when that store is open. */
@@ -173,6 +176,7 @@ export interface RegistryOptions {
   health: AllowlistHealth;
   /** How long a bd call may wait for its store's earlier calls, read at each call (bd-queue.ts). */
   queueWaitMs?: () => Promise<number>;
+  callTimeoutMs?: () => Promise<number>;
 }
 
 async function readInventory(home: string | undefined) {
@@ -257,10 +261,14 @@ export function createStoreRegistry(options: RegistryOptions): StoreRegistry {
     const unlisted = known.filter((candidate) => !listed(candidate.identity));
     options.health.recordStores(unlisted.length, ambiguous);
 
-    const open = [...opened].map(([i, repository]) => ({
-      repository,
-      path: known[i]?.store.path ?? "",
-    }));
+    const open = [...opened].map(([i, repository]) => {
+      const remote = known[i]?.identity.remote;
+      return {
+        repository,
+        path: known[i]?.store.path ?? "",
+        ...(remote === undefined ? {} : { remote }),
+      };
+    });
     const hereIdentity = await identityOf(options.repoRoot);
     const startedIndex = known.findIndex(
       (candidate) => candidate.identity.key === hereIdentity.key,
@@ -281,10 +289,13 @@ export function createStoreRegistry(options: RegistryOptions): StoreRegistry {
     if (bd === undefined) {
       bd = gatedBd(
         queuedBd(
-          createBdClient({
-            cwd: path,
-            ...(options.bdEnv === undefined ? {} : { env: options.bdEnv }),
-          }),
+          timedBd(
+            {
+              cwd: path,
+              ...(options.bdEnv === undefined ? {} : { env: options.bdEnv }),
+            },
+            options.callTimeoutMs ?? (async () => DEFAULT_BD_CALL_TIMEOUT_SECONDS * 1000),
+          ),
           options.queueWaitMs ?? (async () => DEFAULT_QUEUE_WAIT_SECONDS * 1000),
         ),
         async () => {

@@ -1,11 +1,14 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DispatchStoreError } from "@beads-ui/core";
-import { AllowlistHealth, readAllowlist } from "./allowlist.ts";
+import { enforceSecurityHeaders } from "@tailnet-app-kit/core/member";
+import { AllowlistHealth, readAllowlist, readTenant } from "./allowlist.ts";
 import { type App, createApp } from "./app.ts";
 import { AuthLayer, AuthRefused, type AuthSettings, loadAuth } from "./auth.ts";
 import { requestScope } from "./bd-queue.ts";
+import { DEFAULT_BD_CALL_TIMEOUT_SECONDS } from "./bd-timeout.ts";
 import { type ConfigEnv, isLoopback, LOOPBACK, readWebConfig } from "./config.ts";
+import { memberBasePath } from "./declaration.ts";
 import { releaseFollowUps } from "./dispatch.ts";
 import { DispatchLadder } from "./dispatch-ladder.ts";
 import {
@@ -16,6 +19,7 @@ import {
   SWEEP_MS,
 } from "./dispatch-service.ts";
 import { HeadsFeed } from "./heads-feed.ts";
+import { fileOutcomeSource } from "./outcomes.ts";
 import { createStoreRegistry } from "./registry.ts";
 import { type ApiContext, type Route, readStoreBoard, type StoreBoard } from "./routes.ts";
 
@@ -29,15 +33,15 @@ export interface StartOptions {
   /** 0 picks a free port. */
   port: number;
   clientDir: string;
+  build?: string;
+  candidate?: boolean;
   /** Where the user's `beads-ui.toml`, the server's state directory and the store inventory are looked for. */
   configEnv: ConfigEnv;
   /** The environment bd runs with; the server's own when unset. */
   bdEnv?: NodeJS.ProcessEnv;
   /** The route table; ROUTES unless a later layer or a test adds routes. */
   routes?: readonly Route[];
-  /** Milliseconds since the epoch, for sign-in codes and sessions; the system clock by default. */
   clock?: () => number;
-  /** How often an open event stream re-checks its session. */
   heartbeatMs?: number;
   /** How often due dispatches expire and the published files are rewritten; SWEEP_MS by default. */
   sweepMs?: number;
@@ -49,7 +53,6 @@ export interface RunningServer {
   url: string;
   port: number;
   server: Server;
-  auth: AuthLayer;
   /** The stores open at start, each named as the allowlist entry that opened it. */
   stores: string[];
   /** Why no store is open at start, or undefined while at least one is. */
@@ -67,37 +70,46 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
+export const CLOSE_MARGIN_MS = 5_000;
+
 /**
- * How long a stop waits for requests in flight: past bd-node's 10-second call timeout. Then their
- * connections close, so a read still waiting in its store's bd queue is dropped; a write runs.
+ * How long a stop waits for requests in flight: past the bd call timeout, `[web]
+ * bd_call_timeout_seconds` read as the stop begins, by CLOSE_MARGIN_MS; this is its value at the
+ * default. Then their connections close, so a read still waiting in its store's bd queue is
+ * dropped; a write runs.
  */
-export const CLOSE_GRACE_MS = 15_000;
+export const CLOSE_GRACE_MS = DEFAULT_BD_CALL_TIMEOUT_SECONDS * 1000 + CLOSE_MARGIN_MS;
 
 /** A start the server refuses, with the reason it prints. */
 export class StartRefused extends Error {}
+
+export function webHost(configuredHost: string | undefined): string {
+  const host = process.env.TAILNET_APP_HOST ?? configuredHost ?? LOOPBACK;
+  if (!isLoopback(host)) {
+    throw new StartRefused(
+      `web host ${JSON.stringify(host)} binds beyond loopback; only loopback is allowed`,
+    );
+  }
+  return host;
+}
 
 const urlHost = (host: string) => (host.includes(":") ? `[${host}]` : host);
 
 /**
  * Starts the web app behind its authentication layer. The whole `[auth]` table must validate, on
- * loopback too; `[web] host` may name an address beyond loopback only then. It opens every store
+ * loopback too. It opens every store
  * on the host whose repository is on the host's allowlist, whatever directory it started in;
  * with none open it starts and says why, and an allowlisted start directory where bd finds no
  * store refuses the start.
  */
 export async function startServer(options: StartOptions): Promise<RunningServer> {
   const config = await readWebConfig(options.repoRoot, options.configEnv);
-  const host = config.host ?? LOOPBACK;
+  const host = webHost(config.host);
   let settings: AuthSettings;
   try {
     settings = await loadAuth(options.configEnv);
   } catch (error) {
     if (!(error instanceof AuthRefused)) throw error;
-    if (!isLoopback(host)) {
-      throw new StartRefused(
-        `[web] host = ${JSON.stringify(host)} binds beyond loopback, which needs the whole [auth] table: ${error.message}`,
-      );
-    }
     throw new StartRefused(error.message);
   }
 
@@ -109,6 +121,13 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     health,
     queueWaitMs: async () =>
       (await readWebConfig(options.repoRoot, options.configEnv)).bdQueueWaitSeconds * 1000,
+    callTimeoutMs: async () =>
+      Math.max(
+        1,
+        Math.round(
+          (await readWebConfig(options.repoRoot, options.configEnv)).bdCallTimeoutSeconds * 1000,
+        ),
+      ),
   });
   const reading = await stores.read();
   if (reading.startedIn !== undefined) {
@@ -128,10 +147,11 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const allowlist = (name?: string) => readAllowlist(options.configEnv, name);
   let dispatches: DispatchService;
   try {
+    const choice = await readStoreChoice(options.configEnv);
     dispatches = new DispatchService({
       env: options.configEnv,
       stateDir: settings.stateDir,
-      store: await openStore(await readStoreChoice(options.configEnv), settings.stateDir),
+      store: await openStore(options.candidate ? { kind: "local" } : choice, settings.stateDir),
       allowlist,
       stores,
       clock,
@@ -147,7 +167,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   let app: App | undefined;
   const server = createServer((request, response) => {
     if (app === undefined) {
-      response.writeHead(503).end();
+      enforceSecurityHeaders(response).writeHead(503).end();
       return;
     }
     const abandoned = new AbortController();
@@ -157,24 +177,11 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     const handling = app;
     requestScope.run(abandoned.signal, () => handling.handle(request, response));
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.port, host, () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-  const { port } = server.address() as AddressInfo;
-  const auth = await AuthLayer.open({
-    settings,
-    port,
-    ...(options.clock === undefined ? {} : { clock: options.clock }),
-    ...(config.basePath === undefined ? {} : { basePath: config.basePath }),
-  });
   const feed = new HeadsFeed<StoreBoard>({
     stores,
     read: readStoreBoard,
     keep: (board) => board.ok,
+    ...(options.feedIntervalMs === undefined ? {} : { maxReadAgeMs: options.feedIntervalMs }),
     intervalMs: async () =>
       options.feedIntervalMs ??
       (await readWebConfig(options.repoRoot, options.configEnv)).refreshSeconds * 1000,
@@ -186,12 +193,14 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     configEnv: options.configEnv,
     clock,
   });
-  void ladder.resume();
+  if (!options.candidate) void ladder.resume();
   const context: ApiContext = {
     repoRoot: options.repoRoot,
     stores,
     config: () => readWebConfig(options.repoRoot, options.configEnv),
+    outcomes: fileOutcomeSource(options.configEnv),
     allowlist,
+    tenant: () => readTenant(options.configEnv),
     health,
     dispatches,
     ladder,
@@ -199,30 +208,43 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     random: Math.random,
     now: () => new Date(clock()).toISOString(),
   };
+  const member = Boolean(process.env.TAILNET_APP_PORT);
+  const basePath = member ? memberBasePath : config.basePath;
   const started = createApp({
+    port: options.port,
+    ...(options.candidate === undefined ? {} : { candidate: options.candidate }),
     clientDir: options.clientDir,
-    auth,
+    ...(options.build === undefined ? {} : { build: options.build }),
+    auth: new AuthLayer(settings, clock, member),
     ...(options.routes === undefined ? {} : { routes: options.routes }),
     ...(options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs }),
-    ...(config.basePath === undefined ? {} : { basePath: config.basePath }),
+    ...(basePath === undefined ? {} : { basePath }),
     context,
   });
   app = started;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(options.port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const { port } = server.address() as AddressInfo;
   feed.start();
   let sweeping: Promise<unknown> = Promise.resolve();
-  const sweep = setInterval(() => {
-    sweeping = sweeping
-      .then(() => dispatches.sweep())
-      .then(() => releaseFollowUps(context))
-      .then(() => ladder.sweep())
-      .catch(() => undefined);
-  }, options.sweepMs ?? SWEEP_MS);
-  sweep.unref();
+  const sweep = options.candidate
+    ? undefined
+    : setInterval(() => {
+        sweeping = sweeping
+          .then(() => dispatches.sweep())
+          .then(() => releaseFollowUps(context))
+          .then(() => ladder.sweep())
+          .catch(() => undefined);
+      }, options.sweepMs ?? SWEEP_MS).unref();
   return {
     url: `http://${urlHost(host)}:${port}/`,
     port,
     server,
-    auth,
     stores: reading.open.map((store) => store.repository),
     storeClosed: reading.closed,
     dispatches,
@@ -235,8 +257,11 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       ladder.close();
       started.closeStreams();
       await feed.stop();
+      const grace =
+        (await readWebConfig(options.repoRoot, options.configEnv)).bdCallTimeoutSeconds * 1000 +
+        CLOSE_MARGIN_MS;
       await new Promise<void>((resolve, reject) => {
-        const deadline = setTimeout(() => server.closeAllConnections(), CLOSE_GRACE_MS);
+        const deadline = setTimeout(() => server.closeAllConnections(), grace);
         server.close((error) => {
           clearTimeout(deadline);
           if (error) reject(error);
@@ -245,7 +270,6 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         server.closeIdleConnections();
       });
       await started.settled();
-      await auth.close();
       await sweeping;
       await ladder.idle();
     },

@@ -1,14 +1,47 @@
-import { expect, test, written } from "./fixtures.ts";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { TEST_BD_CALL_TIMEOUT_SECONDS } from "../test/auth-env.ts";
+import { budget } from "./budget.ts";
+import { expect, test, unbudgeted, written } from "./fixtures.ts";
+
+const BOARD_READ_BD_CALLS = 3;
+const BOARD_READ_MS = BOARD_READ_BD_CALLS * TEST_BD_CALL_TIMEOUT_SECONDS * 1000;
+
+async function openBacklog(page: Page, url: string) {
+  const read = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.endsWith("/api/board"),
+    { timeout: budget(BOARD_READ_MS) },
+  );
+  await page.goto(`${url}backlog`);
+  expect((await unbudgeted(() => read)).status()).toBe(200);
+}
 
 test.describe("the Backlog", () => {
   test("should list open issues by priority, then rank, then age", async ({ app, page }) => {
-    const oldP2 = await app.store.create("Older P2");
+    const oldP2 = "e2e-older";
+    const newP2 = "e2e-newer";
+    const ages = [
+      { id: oldP2, title: "Older P2", created_at: "2020-01-01T00:00:00Z" },
+      { id: newP2, title: "Newer P2", created_at: "2020-01-02T00:00:00Z" },
+    ];
+    await writeFile(
+      join(app.store.dir, "backlog-ages.jsonl"),
+      ages
+        .map((issue) =>
+          JSON.stringify({ ...issue, issue_type: "task", priority: 2, status: "open" }),
+        )
+        .join("\n"),
+      { flag: "wx" },
+    );
+    await app.store.bd("import", "backlog-ages.jsonl");
     const p1 = await app.store.create("Plain P1", { priority: 1 });
     const rankedP2 = await app.store.create("Ranked P2", { rank: "a0" });
-    const newP2 = await app.store.create("Newer P2");
     await app.store.create("Working", { status: "in_progress" });
 
-    await page.goto(`${app.url}backlog`);
+    await openBacklog(page, app.url);
 
     const rows = page.locator("tr[data-row-id]");
     await expect(rows).toHaveCount(4);
@@ -18,11 +51,11 @@ test.describe("the Backlog", () => {
   });
 
   test("should write a row's priority and status with guarded writes", async ({
-    signedIn: app,
+    unopened: app,
     page,
   }) => {
     const id = await app.store.create("Edit in place", { priority: 3 });
-    await page.goto(`${app.url}backlog`);
+    await openBacklog(page, app.url);
 
     const priorityWrite = written(page, id, "priority");
     await page.getByLabel(`Priority of ${id}`).selectOption("0");
@@ -41,7 +74,7 @@ test.describe("the Backlog", () => {
     page,
   }) => {
     const id = await app.store.create("Raced row", { priority: 3 });
-    await page.goto(`${app.url}backlog`);
+    await openBacklog(page, app.url);
     await expect(page.locator(`tr[data-row-id="${id}"]`)).toBeVisible();
     await app.store.bd("update", id, "--status", "blocked");
 

@@ -22,6 +22,10 @@
 - Test names: `it("should {action} when {condition}")`
 - Run: `npx vitest run`
 
+## Web app access
+
+The browser opens the app directly over loopback or tailnet-only Tailscale Serve. See [Web access](docs/procedures/web-access.md) for setup.
+
 ## Branch Naming
 
 - Dev branch: `main`

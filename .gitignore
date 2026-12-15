@@ -23,3 +23,6 @@ coverage/
 test-results/
 playwright-report/
 .fth-runs/
+
+/plugins/*/time-scale.generated.ts
+/plugins/*/time-scale.generated.ts.*.tmp

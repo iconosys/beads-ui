@@ -12,7 +12,6 @@ import {
   runCli,
   SAME_ORIGIN_WRITE,
   send,
-  signIn,
 } from "./auth-env.ts";
 import { createStore, type TestStore } from "./store.ts";
 
@@ -34,17 +33,15 @@ const start = () =>
   startServer({ repoRoot: store.dir, port: 0, clientDir, configEnv: env.configEnv });
 
 async function post(server: RunningServer, path: string, body: unknown): Promise<Reply> {
-  const cookie = await signIn(server);
   return send(server, path, {
     method: "POST",
-    headers: { ...SAME_ORIGIN_WRITE, cookie },
+    headers: SAME_ORIGIN_WRITE,
     body: JSON.stringify(body),
   });
 }
 
 async function status(server: RunningServer, id: string): Promise<Indicators> {
-  const cookie = await signIn(server);
-  const reply = await send(server, `/api/dispatch/${id}`, { headers: { cookie } });
+  const reply = await send(server, `/api/dispatch/${id}`);
   expect(reply.status, reply.text).toBe(200);
   return reply.json() as Indicators;
 }

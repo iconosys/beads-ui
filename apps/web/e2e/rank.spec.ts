@@ -1,3 +1,4 @@
+import { budget } from "./budget.ts";
 import { card, columnIds, expect, test, written } from "./fixtures.ts";
 
 test.describe("manual rank, on by default in the web app", () => {
@@ -24,7 +25,7 @@ test.describe("manual rank, on by default in the web app", () => {
     expect((await app.store.show(b)).metadata?.rank).toBe("a1");
     const reread = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/board",
-      { timeout: 60_000 },
+      { timeout: budget(60_000) },
     );
     await page.reload();
     await reread;

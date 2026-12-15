@@ -74,7 +74,7 @@ test.describe("Issue detail", () => {
     const id = await app.store.create("Owner from detail");
     await page.goto(`${app.url}issues/${id}`);
 
-    const picker = page.getByRole("button", { name: /Owner of .*: none/ });
+    const picker = page.getByRole("button", { name: /^Unassigned\. Change owner of / });
     await (isMobile ? picker.tap() : picker.click());
     const item = page.getByRole("menuitem", { name: "session-a" });
     const write = page.waitForResponse(
@@ -85,7 +85,7 @@ test.describe("Issue detail", () => {
     await (isMobile ? item.tap() : item.click());
 
     expect((await write).status()).toBe(200);
-    await expect(page.getByRole("button", { name: /Owner of .*: session-a/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^session-a\. Change owner of / })).toBeVisible();
     const [shown] = JSON.parse(await app.store.bd("show", id, "--json")) as [{ assignee?: string }];
     expect(shown.assignee).toBe("session-a");
   });
@@ -115,9 +115,15 @@ test.describe("Markdown and the Content Security Policy", () => {
 
     const response = await page.goto(`${app.url}issues/${id}`);
 
-    const policy = response?.headers()["content-security-policy"] ?? "";
+    const policy = await page
+      .locator('head > meta[http-equiv="Content-Security-Policy"]')
+      .getAttribute("content");
     expect(policy).toContain("script-src 'self'");
     expect(policy).toContain("require-trusted-types-for 'script'");
+    expect(await response?.text()).toMatch(
+      /<head>(<base [^>]*>)?\s*<meta http-equiv="Content-Security-Policy"/,
+    );
+    expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors");
     const description = page.locator(".bu-description");
     await expect(description.getByRole("heading", { name: "Heading" })).toBeVisible();
     await expect(description.locator("script, img")).toHaveCount(0);
@@ -163,13 +169,52 @@ test.describe("Markdown and the Content Security Policy", () => {
 
     expect(outcome).toEqual(["inline:blocked", "script-url:refused"]);
   });
+
+  test("should raise a Trusted Types violation for a string script sink and run nothing", async ({
+    app,
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      (window as { __violations?: string[] }).__violations = seen;
+      document.addEventListener("securitypolicyviolation", (event) => {
+        seen.push(event.violatedDirective);
+      });
+    });
+    await page.goto(app.url);
+    await expect(page.locator("section.bu-column").first()).toBeVisible();
+
+    await page.evaluate(async () => {
+      const attempts: string[] = [];
+      try {
+        window.setTimeout("window.__ran = 1", 0);
+      } catch {
+        attempts.push("timeout-refused");
+      }
+      try {
+        const inline = document.createElement("script");
+        inline.textContent = "window.__ran = 2";
+      } catch {
+        attempts.push("sink-refused");
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+      return attempts;
+    });
+
+    const violations = await page.evaluate(
+      () => (window as { __violations?: string[] }).__violations ?? [],
+    );
+    expect(violations.some((directive) => directive.startsWith("require-trusted-types-for"))).toBe(
+      true,
+    );
+    expect(await page.evaluate(() => (window as { __ran?: number }).__ran)).toBeUndefined();
+  });
 });
 
 test.describe("held item detail", () => {
   test("should render a held item's full Markdown body with its option card above it", async ({
     app,
     page,
-    configHome,
   }) => {
     const dir = await mkdtemp(join(tmpdir(), "beads-ui-e2e-held-"));
     try {
@@ -223,7 +268,7 @@ test.describe("held item detail", () => {
         `#!/usr/bin/env node\nconst replies = ${JSON.stringify(replies)};\nprocess.stdout.write(JSON.stringify(replies[process.argv[2]]));\n`,
       );
       await chmod(tool, 0o755);
-      const settings = join(configHome, "beads-ui", "beads-ui.toml");
+      const settings = join(app.configHome, "beads-ui", "beads-ui.toml");
       await writeFile(
         settings,
         `${await readFile(settings, "utf8")}\n[review]\ncommand = ["${tool}"]\n`,

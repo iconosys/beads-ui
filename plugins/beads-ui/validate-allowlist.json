@@ -1,4 +1,10 @@
 {
+  "notes": [
+    {
+      "message": "./register.ts may register what it does not spell at: $.command.register",
+      "reason": "bindTo loops over the local COMMAND_SPECS constant, which contains only show-beads-ui and bu. The validator sees the register call but cannot resolve the names from the loop argument."
+    }
+  ],
   "modules": {
     "./register.ts": {
       "hooks": [
@@ -25,6 +31,7 @@
         "$.process.spawn",
         "$.prompt.submit",
         "$.session.info",
+        "$.session.cwd",
         "$.settings.read",
         "$.store.get",
         "$.store.set",

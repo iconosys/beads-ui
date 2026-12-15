@@ -1,9 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { request as playwrightRequest } from "@playwright/test";
-import { column, expect, loginLink, test } from "./fixtures.ts";
-
-const SESSION = /^beads_ui_session_\d+$/;
+import { card, column, expect, test } from "./fixtures.ts";
 
 /** A page on another origin of 127.0.0.1 (same site, other port): what a hostile local page is. */
 async function hostilePage(html: string): Promise<{ url: string; close(): Promise<void> }> {
@@ -19,62 +16,33 @@ async function hostilePage(html: string): Promise<{ url: string; close(): Promis
   };
 }
 
-test.describe("signing in", () => {
-  test("should open the Board from the one-time link and leave no token in the URL or in browser storage", async ({
-    page,
-    served,
-  }) => {
-    const id = await served.store.create("Signed in");
-    await page.goto(await loginLink(served));
-    await expect(page.locator(`li.bu-card[data-card-id="${id}"]`)).toBeVisible();
-    expect(page.url()).toBe(served.url);
-    const session = (await page.context().cookies()).find((cookie) => SESSION.test(cookie.name));
-    expect(session).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
-    const stored = await page.evaluate(() => ({
-      local: Object.keys(localStorage),
-      session: Object.keys(sessionStorage),
-      cookie: document.cookie,
-    }));
-    expect(stored).toEqual({ local: [], session: [], cookie: "" });
-  });
-
-  test("should refuse the link a second time and set no cookie", async ({
-    page,
-    browser,
-    served,
-  }) => {
-    const link = await loginLink(served);
-    await page.goto(link);
-    await expect(column(page, "open")).toBeVisible();
-    const replay = await browser.newContext();
-    const again = await replay.newPage();
-    const reply = await again.goto(link);
-    expect(reply?.status()).toBe(401);
-    await expect(
-      again.getByRole("heading", { name: "This sign-in link no longer works" }),
-    ).toBeVisible();
-    expect(await replay.cookies()).toEqual([]);
-    await replay.close();
-  });
-
-  test("should show the sign-in page, and no Board, without a session", async ({
-    page,
-    served,
-  }) => {
-    const reply = await page.goto(served.url);
-    expect(reply?.status()).toBe(401);
-    await expect(page.getByText("beads-ui-web login-link")).toBeVisible();
-    await expect(column(page, "open")).toHaveCount(0);
-  });
+test("should open the Board and write from the same origin without a cookie", async ({
+  page,
+  served,
+}) => {
+  const id = await served.store.create("Available on the Board");
+  const reply = await page.goto(served.url);
+  expect(reply?.status()).toBe(200);
+  await expect(card(page, id)).toBeVisible();
+  const status = await page.evaluate(async (issue) => {
+    const response = await fetch(`/api/issues/${issue}/priority`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-beads-ui": "1" },
+      body: JSON.stringify({ priority: 0, shown: "open" }),
+    });
+    return response.status;
+  }, id);
+  expect(status).toBe(200);
+  expect((await served.store.show(id)).priority).toBe(0);
+  expect(await page.context().cookies()).toEqual([]);
 });
 
 test.describe("the event stream", () => {
-  test("should open on the session cookie alone, with no token in its URL", async ({
+  test("should open the event stream without cookies or URL credentials", async ({
     page,
-    browser,
     served,
   }) => {
-    await page.goto(await loginLink(served));
+    await page.goto(served.url);
     await expect(column(page, "open")).toBeVisible();
     const opened = await page.evaluate(
       () =>
@@ -88,21 +56,6 @@ test.describe("the event stream", () => {
         }),
     );
     expect(new URL(opened).search).toBe("");
-
-    const stranger = await browser.newContext();
-    const other = await stranger.newPage();
-    await other.goto(served.url);
-    const refused = await other.evaluate(
-      () =>
-        new Promise<string>((resolve) => {
-          const events = new EventSource("/api/events");
-          events.addEventListener("ready", () => resolve("ready"));
-          events.onerror = () =>
-            resolve(events.readyState === EventSource.CLOSED ? "closed" : "error");
-        }),
-    );
-    expect(refused).toBe("closed");
-    await stranger.close();
   });
 });
 
@@ -112,7 +65,7 @@ test.describe("cross-site writes", () => {
     served,
   }) => {
     const id = await served.store.create("Not moved by a hostile page");
-    await page.goto(await loginLink(served));
+    await page.goto(served.url);
     await expect(column(page, "open")).toBeVisible();
     const target = `${served.url}api/issues/${id}/status`;
     const hostile = await hostilePage(`<!doctype html>
@@ -134,44 +87,10 @@ test.describe("cross-site writes", () => {
       ).toBe("blocked");
       const posted = page.waitForResponse((response) => response.url() === target);
       await page.evaluate(() => (document.getElementById("f") as HTMLFormElement).submit());
-      expect([401, 403]).toContain((await posted).status());
+      expect((await posted).status()).toBe(403);
       expect((await served.store.show(id)).status).toBe("open");
     } finally {
       await hostile.close();
     }
-  });
-});
-
-test.describe("signing out", () => {
-  test("should revoke the session on the server and clear its cookie", async ({ page, served }) => {
-    await page.goto(await loginLink(served));
-    await expect(column(page, "open")).toBeVisible();
-    const session = (await page.context().cookies()).find((cookie) => SESSION.test(cookie.name));
-    await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page.getByRole("heading", { name: "Sign in to beads-ui" })).toBeVisible();
-    expect((await page.context().cookies()).filter((cookie) => SESSION.test(cookie.name))).toEqual(
-      [],
-    );
-
-    const replay = await playwrightRequest.newContext();
-    const reply = await replay.get(`${served.url}api/board`, {
-      headers: { cookie: `${session?.name}=${session?.value}` },
-    });
-    expect(reply.status()).toBe(401);
-    await replay.dispose();
-  });
-
-  test("should refuse a request with forged Tailscale identity headers and no session", async ({
-    served,
-  }) => {
-    const forged = await playwrightRequest.newContext();
-    const reply = await forged.get(`${served.url}api/board`, {
-      headers: {
-        "tailscale-user-login": "owner@example.com",
-        "tailscale-user-name": "Owner",
-      },
-    });
-    expect(reply.status()).toBe(401);
-    await forged.dispose();
   });
 });

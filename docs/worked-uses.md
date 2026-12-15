@@ -61,8 +61,7 @@ You want to pick next week's work from the backlog, see it as a board and track 
 These steps use the web app's views; its setup is in [web setup and usage](procedures/web-run.md).
 
 1. Start the server from your checkout with `node apps/web/bin/beads-ui-web.mjs`. It prints the
-   stores it opened and its address, such as `http://127.0.0.1:4810/`. In another shell run
-   `beads-ui-web login-link`, and open the link it prints. The link works once, for five minutes.
+   stores it opened and its address, such as `http://127.0.0.1:4810/`. Open that address in your browser.
 2. Create the sprint's milestone so the burndown has dates: a milestone titled `Sprint s1` with a
    due date, and `sprint.starts_at` in its metadata. In the plugin's `New` field, for example,
    `Sprint s1 type:milestone due:2026-11-20` creates the milestone; then add `sprint.starts_at` to

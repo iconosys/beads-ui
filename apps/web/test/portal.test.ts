@@ -2,10 +2,13 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { securityHeaders } from "@tailnet-app-kit/core/member";
+import { clauses } from "@tailnet-app-kit/core/vitest-reporter";
 import { build } from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ROUTES } from "../server/routes.ts";
 import { type RunningServer, startServer } from "../server/server.ts";
-import { type HostEnv, hostConfig, hostEnv, repoName, send, signIn } from "./auth-env.ts";
+import { type HostEnv, hostConfig, hostEnv, repoName, send } from "./auth-env.ts";
 import { createStore, type TestStore } from "./store.ts";
 
 const SHELL =
@@ -15,7 +18,6 @@ let store: TestStore;
 let host: HostEnv;
 let clientDir: string;
 let server: RunningServer;
-let cookie: string;
 
 const config = (extra?: string) =>
   hostConfig({
@@ -24,6 +26,7 @@ const config = (extra?: string) =>
   });
 
 beforeAll(async () => {
+  vi.stubEnv("TAILNET_APP_PORT", "0");
   store = await createStore("portal");
   host = await hostEnv();
   await host.write(config());
@@ -34,22 +37,40 @@ beforeAll(async () => {
   server = await startServer({
     repoRoot: store.dir,
     port: 0,
+    build: "test-revision",
     clientDir,
     configEnv: host.configEnv,
     feedIntervalMs: 1_000,
+    routes: [
+      ...ROUTES,
+      {
+        method: "POST",
+        path: "/api/test-dispatch",
+        dispatch: true,
+        async handle() {
+          return { status: 204, body: null };
+        },
+      },
+      {
+        method: "GET",
+        path: "/api/test-error",
+        async handle() {
+          throw new Error("forced test error");
+        },
+      },
+    ],
   });
-  cookie = await signIn(server);
 });
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await server?.close();
   await store?.remove();
   await host?.remove();
   if (clientDir !== undefined) await rm(clientDir, { recursive: true });
 });
 
-const get = (path: string, headers: Record<string, string> = { cookie }) =>
-  send(server, path, { headers });
+const get = (path: string, headers: Record<string, string> = {}) => send(server, path, { headers });
 
 describe("the base path", () => {
   it("should serve every asset and API route under /beads, as it does with the prefix stripped", async () => {
@@ -84,34 +105,33 @@ describe("the base path", () => {
     expect(reply.headers["content-type"]).toMatch(/^application\/json/);
     expect(reply.text).not.toContain("<base");
   });
-
-  it("should sign in through a link under the base path and scope the session cookie to it", async () => {
-    const { path } = server.auth.mintCode();
-    expect(path.startsWith("/beads/api/auth/")).toBe(true);
-    const reply = await send(server, path, { headers: { "sec-fetch-site": "none" } });
-    expect(reply.status).toBe(303);
-    expect(reply.headers.location).toBe("/beads/");
-    const set = String(reply.headers["set-cookie"]);
-    expect(set).toContain("Path=/beads/;");
-  });
 });
 
 describe("/healthz", () => {
-  it("should answer 200 without a session while the stores and allowlist read, naming no store or count", async () => {
-    for (const path of ["/healthz", "/beads/healthz"]) {
-      const reply = await send(server, path);
-      expect(reply.status, path).toBe(200);
-      expect(reply.json()).toEqual({ status: "ok" });
-      expect(reply.text).not.toContain(repoName(store.dir));
-    }
-  });
+  it(
+    "should answer 200 without credentials while the stores and allowlist read, naming no store or count",
+    clauses("WA-6"),
+    async () => {
+      for (const path of ["/health", "/healthz", "/beads/healthz"]) {
+        const reply = await send(server, path);
+        expect(reply.status, path).toBe(200);
+        expect(reply.json()).toEqual({ app: "beads", revision: "test-revision", status: "ok" });
+        expect(reply.text).not.toContain(repoName(store.dir));
+      }
+    },
+  );
 
-  it("should answer 503 while the allowlist cannot be read", async () => {
+  it("should answer 503 while the allowlist cannot be read", clauses("WA-6"), async () => {
     await host.write(config().replace(/allow_repos = .*/, "allow_repos = 3"));
     try {
       const reply = await send(server, "/healthz");
       expect(reply.status).toBe(503);
-      expect(reply.json()).toEqual({ status: "unavailable" });
+      expect(reply.json()).toEqual({
+        app: "beads",
+        revision: "test-revision",
+        status: "degraded",
+        down: ["beads-store"],
+      });
     } finally {
       await host.write(config());
     }
@@ -125,7 +145,12 @@ describe("/healthz", () => {
     try {
       const reply = await send(server, "/healthz");
       expect(reply.status).toBe(503);
-      expect(reply.json()).toEqual({ status: "unavailable" });
+      expect(reply.json()).toEqual({
+        app: "beads",
+        revision: "test-revision",
+        status: "degraded",
+        down: ["beads-store"],
+      });
     } finally {
       await host.write(config());
     }
@@ -136,13 +161,6 @@ describe("/healthz", () => {
     expect(reply.status).toBe(403);
     expect(reply.text).not.toContain('"ok"');
   });
-
-  it("should not shadow /healthz with the shell, nor open any other path without a session", async () => {
-    const shell = await send(server, "/beads/backlog");
-    expect(shell.status).toBe(401);
-    const api = await send(server, "/beads/api/board");
-    expect(api.status).toBe(401);
-  });
 });
 
 describe("the shell's headers", () => {
@@ -151,31 +169,6 @@ describe("the shell's headers", () => {
     expect(reply.headers["cache-control"]).toBe("no-store");
     expect(reply.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
     expect(reply.headers["x-content-type-options"]).toBe("nosniff");
-  });
-
-  it("should send the same header set on an API reply and on /healthz", async () => {
-    for (const reply of [await get("/beads/api/board"), await send(server, "/healthz")]) {
-      expect(reply.headers["cache-control"]).toBe("no-store");
-      expect(reply.headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
-      expect(reply.headers["x-content-type-options"]).toBe("nosniff");
-    }
-  });
-
-  it("should send the member header set and the Content Security Policy together on /healthz, the shell and the SPA fallback", async () => {
-    const replies = {
-      healthz: await send(server, "/healthz"),
-      shell: await get("/beads/"),
-      fallback: await get("/beads/issues/portal-1"),
-    };
-    for (const [name, reply] of Object.entries(replies)) {
-      expect(reply.headers["referrer-policy"], name).toBe("strict-origin-when-cross-origin");
-      expect(reply.headers["x-content-type-options"], name).toBe("nosniff");
-      const policy = String(reply.headers["content-security-policy"] ?? "");
-      expect(policy, name).toContain("script-src 'self'");
-      expect(policy, name).toContain("require-trusted-types-for 'script'");
-      expect(policy, name).toContain("base-uri 'self'");
-    }
-    expect(replies.shell.text).toContain('<base href="/beads/" />');
   });
 });
 
@@ -197,13 +190,19 @@ describe("the client build", () => {
 
   it("should emit a web app manifest the shell links, scoped to wherever the app is mounted", async () => {
     const manifest = JSON.parse(await readFile(join(outDir, "manifest.webmanifest"), "utf8"));
-    expect(manifest).toMatchObject({ name: "beads-ui", start_url: ".", scope: "." });
+    expect(manifest).toMatchObject({ name: "Beads UI", start_url: ".", scope: "." });
     const html = await readFile(join(outDir, "index.html"), "utf8");
-    expect(html).toMatch(/<link rel="manifest" href="\.\/manifest\.webmanifest"/);
-    expect(html).not.toMatch(/(src|href)="\/assets\//);
+    expect(html).toMatch(/<link rel="manifest" href="\/beads\/manifest\.webmanifest"/);
+    expect(html).toMatch(/src="\/beads\/assets\//);
+    expect(manifest.icons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sizes: "192x192" }),
+        expect.objectContaining({ sizes: "512x512", purpose: "maskable" }),
+      ]),
+    );
   });
 
-  it("should register no service worker", async () => {
+  it("should register no service worker", clauses("WA-13"), async () => {
     const files = await readdir(outDir, { recursive: true });
     expect(files.filter((file) => /(^|\/)(sw|service-?worker)[^/]*\.js$/i.test(file))).toEqual([]);
     for (const file of files.filter((name) => name.endsWith(".js") || name.endsWith(".html"))) {
@@ -212,3 +211,61 @@ describe("the client build", () => {
     }
   });
 });
+
+it(
+  "admits tailnet reads without a sign-in and refuses an unconfigured Host",
+  clauses("WA-3"),
+  async () => {
+    const page = await get("/beads/", { "tailscale-user-login": "reader@example.test" });
+    expect(page.status).toBe(200);
+    expect(page.headers["www-authenticate"]).toBeUndefined();
+    expect(page.text).not.toMatch(/type=["']password["']/i);
+    const refused = await get("/beads/", { host: "unconfigured.example.test" });
+    expect(refused.status).toBe(403);
+    expect(refused.headers["www-authenticate"]).toBeUndefined();
+  },
+);
+
+it("refuses member dispatch without an allowlisted identity", clauses("WA-3"), async () => {
+  async function dispatch(identity?: string) {
+    return send(server, "/beads/api/test-dispatch", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "sec-fetch-site": "same-origin",
+        "x-beads-ui": "1",
+        ...(identity === undefined ? {} : { "tailscale-user-login": identity }),
+      },
+      body: "{}",
+    });
+  }
+  const absent = await dispatch();
+  expect(absent.status).toBe(403);
+  expect(absent.json()).toMatchObject({
+    error: { message: "a tailnet identity is required to dispatch" },
+  });
+  expect((await dispatch("outside@example.test")).status).toBe(403);
+  expect((await dispatch("owner@example.com")).status).toBe(204);
+});
+
+it(
+  "sends the kit headers on pages, assets, API results and failures",
+  clauses("WA-5"),
+  async () => {
+    const routes = {
+      "/beads/": 200,
+      "/beads/assets/app-1234.js": 200,
+      "/beads/api/board": 200,
+      "/beads/healthz": 200,
+      "/beads/api/not-found": 404,
+      "/beads/api/test-error": 500,
+    };
+    for (const [path, status] of Object.entries(routes)) {
+      const response = await get(path);
+      expect(response.status, path).toBe(status);
+      for (const [key, value] of Object.entries(securityHeaders("html"))) {
+        expect(response.headers[key.toLowerCase()], `${path} ${key}`).toBe(value);
+      }
+    }
+  },
+);

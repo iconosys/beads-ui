@@ -37,6 +37,7 @@ export interface OwnerPickerProps {
  */
 export function OwnerPicker(props: OwnerPickerProps) {
   const { choices } = props;
+  const shown = props.owner === "" ? "Unassigned" : props.owner;
   return (
     <Menu.Root
       onOpenChange={(open) => {
@@ -45,10 +46,10 @@ export function OwnerPicker(props: OwnerPickerProps) {
     >
       <Menu.Trigger
         className="bu-button bu-owner-trigger"
-        aria-label={`Owner of ${props.issueLabel}: ${props.owner === "" ? "none" : props.owner}. Change owner`}
+        aria-label={`${shown}. Change owner of ${props.issueLabel}`}
         disabled={props.disabled === true}
       >
-        {props.owner === "" ? "Unassigned" : props.owner}
+        {shown}
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="bu-menu-positioner" sideOffset={4} align="start">

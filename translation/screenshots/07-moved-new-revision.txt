@@ -1,0 +1,9 @@
+ demo-7ym moved to in_progress
+
+demo  revision ltb3gpvc  4 tasks
+> ◒ P2 demo-7ym Triage inbound requests
+  ◦ P0 demo-qi7 Late arrival from another session
+  ◦ P1 demo-8vp Write the release notes
+  ◦ P2 demo-8zu Fix the flaky parser test
+demo-7ym moved to in_progress
+up/down move, enter opens actions, escape closes

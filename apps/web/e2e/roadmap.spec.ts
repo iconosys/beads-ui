@@ -1,10 +1,11 @@
 import type { Page } from "@playwright/test";
+import { budget } from "./budget.ts";
 import { expect, test } from "./fixtures.ts";
 
 /** The page's read of `path`: the view draws once it lands, however long a loaded host takes. */
 const viewRead = (page: Page, path: string) =>
   page.waitForResponse((response) => new URL(response.url()).pathname === path, {
-    timeout: 60_000,
+    timeout: budget(60_000),
   });
 
 const DAY = 86_400_000;

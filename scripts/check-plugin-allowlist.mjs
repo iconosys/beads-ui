@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
+import { writeModScale } from "./time-scale.mjs";
 
 const NOTE =
   /^(\.\/\S+) (hooks|calls|env reads|env writes|surface modules|gating hook with \.catch|gating hook without \.catch): (.*)$/;
@@ -105,14 +106,22 @@ function validate(pluginDir) {
   process.exit(2);
 }
 
-function reportedOf(report, problems) {
+function messagesWithReasons(entries) {
+  return new Set(
+    (entries ?? [])
+      .filter(({ reason }) => typeof reason === "string" && reason.trim() !== "")
+      .map(({ message }) => message),
+  );
+}
+
+function reportedOf(report, allowedNotes, problems) {
   const modules = {};
   for (const content of report.contents ?? []) {
     if (content.type !== "hooks") continue;
     for (const note of content.notes ?? []) {
       const match = NOTE.exec(note);
       if (!match) {
-        problems.push(`unrecognised validate note: ${note}`);
+        if (!allowedNotes.has(note)) problems.push(`unrecognised validate note: ${note}`);
         continue;
       }
       const [, module, kind, values] = match;
@@ -259,12 +268,37 @@ function isParameter(code, offset) {
   return false;
 }
 
+function calleeOf(code, offset) {
+  let depth = 0;
+  for (let k = offset - 1; k >= 0; k--) {
+    const char = code[k];
+    if (char === ")" || char === "]" || char === "}") depth++;
+    else if (char === "(" || char === "[" || char === "{") {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      if (char !== "(") return undefined;
+      return /([\w$]+)\s*$/.exec(code.slice(Math.max(0, k - 60), k))?.[1];
+    }
+  }
+  return undefined;
+}
+
+function declaredAtTop(code, name) {
+  const escaped = name.replace(/\$/g, "\\$");
+  return new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s+${escaped}\\s*[<(]`, "m").test(code);
+}
+
 function engineHandedOut(code) {
   const found = [];
   for (const match of code.matchAll(BARE_ENGINE)) {
     const after = code.slice(match.index + 1).trimStart();
     if (after.startsWith(".") || after.startsWith("?.") || after.startsWith("[")) continue;
-    if (!isParameter(code, match.index)) found.push(match.index);
+    if (isParameter(code, match.index)) continue;
+    const callee = calleeOf(code, match.index);
+    if (callee !== undefined && declaredAtTop(code, callee)) continue;
+    found.push(match.index);
   }
   return found;
 }
@@ -345,11 +379,9 @@ function main() {
   const allowlistPath = resolve(allowlistArg);
   const allowlist = JSON.parse(readFileSync(allowlistPath, "utf8"));
   const allowed = allowlist.modules ?? {};
-  const allowedWarnings = new Set(
-    (allowlist.warnings ?? [])
-      .filter(({ reason }) => typeof reason === "string" && reason.trim() !== "")
-      .map(({ message }) => message),
-  );
+  const allowedWarnings = messagesWithReasons(allowlist.warnings);
+  const allowedNotes = messagesWithReasons(allowlist.notes);
+  writeModScale(pluginDir);
   const report = validate(pluginDir);
   const problems = [];
 
@@ -368,7 +400,7 @@ function main() {
     if (problems.length > 0) fail(problems, pluginDir, allowlistPath);
   }
 
-  compare(reportedOf(report, problems), allowed, problems);
+  compare(reportedOf(report, allowedNotes, problems), allowed, problems);
   problems.push(...engineEscapes(pluginDir));
 
   if (problems.length > 0) fail(problems, pluginDir, allowlistPath);

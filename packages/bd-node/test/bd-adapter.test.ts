@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { boardReadArgvs, createArgv, type Issue, moveArgv } from "@beads-ui/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { PR_SCOPE, testScope } from "../../../scripts/test-jobs.mjs";
 import { BD_INSTALL_PAGE, type BdResult, createBdClient, type StaleWrite } from "../src/index.ts";
 import { type StubBd, type StubReply, stubBd } from "./stub.ts";
 
@@ -169,7 +170,9 @@ const FULL_RECORD = {
   metadata: { display_id: "every-field-x1", owner: "Sergei Wallace", rank: "0.5" },
 };
 
-describe("list against this repository's own store", () => {
+const prScope = testScope() === PR_SCOPE;
+
+describe.skipIf(prScope)("list against this repository's own store", () => {
   it(
     "should return an Issue matching the core model for every record when bd list --json runs",
     async () => {
@@ -194,7 +197,9 @@ describe("list against this repository's own store", () => {
     },
     REAL_BD_TIMEOUT_MS * 3 + 10_000,
   );
+});
 
+describe("list through a stub bd", () => {
   it("should map every Issue field when a record sets each one", async () => {
     expect(Object.keys(expectedIssue(FULL_RECORD)).sort()).toEqual([...ISSUE_FIELDS].sort());
     const { client } = await stubbed({ stdout: JSON.stringify([FULL_RECORD]) });
@@ -204,9 +209,7 @@ describe("list against this repository's own store", () => {
     expect(issue).toEqual(expectedIssue(FULL_RECORD));
     expect(issue?.owner).toBe("Sergei Wallace");
   });
-});
 
-describe("list through a stub bd", () => {
   it("should run bd list --json without a shell and parse its records when bd answers", async () => {
     const { stub, client } = await stubbed({ stdout: ISSUE_JSON });
     const [issue] = okValue(await client.list());
@@ -270,7 +273,10 @@ describe("timeouts", () => {
     stubs.push(stub);
     const client = createBdClient({ cwd: stub.dir, env: stub.env, timeoutMs: -5 });
 
-    const results = [await client.list(), await client.close("BU-abc", { timeoutMs: 1_000 })];
+    const results = [
+      await client.list(),
+      await client.close("BU-abc", "done: test", { timeoutMs: 1_000 }),
+    ];
 
     for (const result of results) {
       expect(result).toEqual({
@@ -321,7 +327,7 @@ describe("bd not on PATH", () => {
   });
 });
 
-describe("show, statuses and ready against this repository's own store", () => {
+describe.skipIf(prScope)("show, statuses and ready against this repository's own store", () => {
   const client = createBdClient({ cwd: repoRoot, timeoutMs: REAL_BD_TIMEOUT_MS });
 
   it(
@@ -406,6 +412,29 @@ describe("show, statuses and ready through a stub bd", () => {
 describe("update through a stub bd", () => {
   const STALE_STDERR = "BU-abc: status is in_progress, not open; nothing written\n";
 
+  it.each(["open", "in_progress"])(
+    "should close with a reason only when the current status %s matches the update guard",
+    async (status) => {
+      const revision = "-4177459428636158178";
+      const { stub, client } = await stubbed({
+        stdout: JSON.stringify([{ ...JSON.parse(ISSUE_JSON)[0], status, revision }]),
+      });
+
+      const result = await client.update("BU-abc", { status: "closed" }, { ifStatus: "open" });
+
+      if (status === "open") {
+        expect(result).toEqual({ kind: "ok", value: undefined });
+        expect(await stub.calls()).toEqual([
+          "show BU-abc --json",
+          `close BU-abc --reason done: Closed by status change --if-revision=${revision} --json`,
+        ]);
+      } else {
+        expect(result).toMatchObject({ kind: "stale", id: "BU-abc", exitCode: 13 });
+        expect(await stub.calls()).toEqual(["show BU-abc --json"]);
+      }
+    },
+  );
+
   it("should return a StaleWrite and call bd once when bd exits 13 on a guarded update", async () => {
     const { stub, client } = await stubbed({ exitCode: 13, stderr: STALE_STDERR });
     const result: BdResult<void> = await client.update(
@@ -460,7 +489,7 @@ describe("update through a stub bd", () => {
 
   it("should return failed with the exit code and stderr when a guarded update exits 1", async () => {
     const { stub, client } = await stubbed({ exitCode: 1, stderr: "database is locked\n" });
-    const result = await client.update("BU-abc", { status: "closed" }, { ifStatus: "open" });
+    const result = await client.update("BU-abc", { status: "blocked" }, { ifStatus: "open" });
     expect(result).toEqual({
       kind: "failed",
       exitCode: 1,
@@ -508,13 +537,13 @@ describe("create and close through a stub bd", () => {
 
   it("should run bd close on the id and return ok when bd exits 0", async () => {
     const { stub, client } = await stubbed({});
-    expect(await client.close("BU-abc")).toEqual({ kind: "ok", value: undefined });
-    expect(await stub.calls()).toEqual(["close BU-abc --json"]);
+    expect(await client.close("BU-abc", "done: test")).toEqual({ kind: "ok", value: undefined });
+    expect(await stub.calls()).toEqual(["close BU-abc --reason done: test --json"]);
   });
 
   it("should return failed with bd's text when bd close refuses", async () => {
     const { client } = await stubbed({ exitCode: 1, stderr: "BU-abc has open children\n" });
-    expect(await client.close("BU-abc")).toEqual({
+    expect(await client.close("BU-abc", "done: test")).toEqual({
       kind: "failed",
       exitCode: 1,
       stderr: "BU-abc has open children\n",
@@ -524,7 +553,7 @@ describe("create and close through a stub bd", () => {
 
   it("should return notFound when bd close names the id as not found", async () => {
     const { client } = await stubbed({ exitCode: 1, stderr: "Issue BU-gone not found\n" });
-    expect((await client.close("BU-gone")).kind).toBe("notFound");
+    expect((await client.close("BU-gone", "done: test")).kind).toBe("notFound");
   });
 });
 

@@ -37,7 +37,7 @@ export function MoveToMenu({
     <Menu.Root>
       <Menu.Trigger
         className="bu-button bu-move-trigger"
-        aria-label={`Move ${cardLabel} to`}
+        aria-label={`Move to, ${cardLabel}`}
         disabled={disabled === true}
       >
         Move to

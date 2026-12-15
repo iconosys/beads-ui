@@ -1,0 +1,13 @@
+ Error: The store moved from revision 6mefpk14 to jc8j036v. Nothing was written.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ demo-qi7 Late arrival from another session
+
+ → Change status
+   Close (draft: done: shipped in the release)
+   Back
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────

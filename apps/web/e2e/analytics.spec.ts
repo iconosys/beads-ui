@@ -2,12 +2,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { budget } from "./budget.ts";
 import { expect, test } from "./fixtures.ts";
 
 /** The page's read of `path`: the view draws once it lands, however long a loaded host takes. */
 const viewRead = (page: Page, path: string) =>
   page.waitForResponse((response) => new URL(response.url()).pathname === path, {
-    timeout: 60_000,
+    timeout: budget(60_000),
   });
 
 const DAY = 86_400_000;
@@ -20,7 +21,7 @@ test.describe("Analytics", () => {
   }) => {
     const done = await app.store.create("Shipped");
     await app.store.bd("update", done, "--status", "in_progress");
-    await app.store.bd("close", done);
+    await app.store.bd("close", done, "--reason", "done: e2e fixture");
     const working = await app.store.create("Still going", { status: "in_progress" });
     await app.store.bd(
       "create",
@@ -66,7 +67,7 @@ test.describe("Analytics", () => {
     const dir = await mkdtemp(join(tmpdir(), "beads-ui-e2e-cost-"));
     try {
       const id = await app.store.create("Closed by a session");
-      await app.store.bd("close", id, "--session", "session-e2e");
+      await app.store.bd("close", id, "--session", "session-e2e", "--reason", "done: e2e fixture");
       const attributes = (type?: string) => [
         { key: "session.id", value: { stringValue: "session-e2e" } },
         ...(type === undefined ? [] : [{ key: "type", value: { stringValue: type } }]),
@@ -117,7 +118,7 @@ test.describe("Analytics", () => {
           };
           return body.cost?.configured === true && (body.cost.rows ?? []).some((r) => r.id === id);
         },
-        { timeout: 60_000 },
+        { timeout: budget(60_000) },
       );
       await page.goto(`${app.url}analytics`);
       await read;

@@ -183,13 +183,28 @@ export const sortQueueEntries = (entries: readonly ReviewQueueEntry[]): ReviewQu
 /** The filters the Review URL carries, under these query keys, in this order. */
 export const QUEUE_FILTER_KEYS = ["epic", "goal", "type", "size", "owner", "repo"] as const;
 export type QueueFilterKey = (typeof QUEUE_FILTER_KEYS)[number];
+export const REVIEW_QUEUE_FILTER_KEYS = [
+  ...QUEUE_FILTER_KEYS,
+  "priority",
+  "impact",
+  "blocked-state",
+] as const;
+export type ReviewQueueFilterKey = (typeof REVIEW_QUEUE_FILTER_KEYS)[number];
 /** Each key's accepted values; an entry matches one of a key's values, and every key given. */
-export type QueueFilters = Partial<Record<QueueFilterKey, string[]>>;
+export type QueueFilters = Partial<Record<ReviewQueueFilterKey, string[]>>;
 
-const isFilterKey = (key: string): key is QueueFilterKey =>
-  (QUEUE_FILTER_KEYS as readonly string[]).includes(key);
+const isFilterKey = (key: string): key is ReviewQueueFilterKey =>
+  (REVIEW_QUEUE_FILTER_KEYS as readonly string[]).includes(key);
 
-function valuesOf(entry: ReviewQueueEntry, key: QueueFilterKey): string[] {
+export function isReviewBlocked(entry: ReviewQueueEntry): boolean {
+  return (
+    entry.action === "unblock" ||
+    entry.item?.kind === "blocker" ||
+    entry.issue?.status === "blocked"
+  );
+}
+
+export function reviewFilterValues(entry: ReviewQueueEntry, key: ReviewQueueFilterKey): string[] {
   switch (key) {
     case "epic":
       return entry.epic === undefined ? [] : [entry.epic];
@@ -203,14 +218,19 @@ function valuesOf(entry: ReviewQueueEntry, key: QueueFilterKey): string[] {
       return entry.owner === undefined ? [] : [entry.owner];
     case "repo":
       return entry.repo === undefined ? [] : [entry.repo];
+    case "priority":
+    case "impact":
+      return entry[key] === undefined ? ["unrated"] : [String(entry[key])];
+    case "blocked-state":
+      return [isReviewBlocked(entry) ? "blocked" : "unblocked"];
   }
 }
 
 export function matchesQueueFilters(entry: ReviewQueueEntry, filters: QueueFilters): boolean {
-  return QUEUE_FILTER_KEYS.every((key) => {
+  return REVIEW_QUEUE_FILTER_KEYS.every((key) => {
     const wanted = filters[key];
     if (wanted === undefined || wanted.length === 0) return true;
-    const have = valuesOf(entry, key);
+    const have = reviewFilterValues(entry, key);
     return wanted.some((value) => have.includes(value));
   });
 }
@@ -218,7 +238,7 @@ export function matchesQueueFilters(entry: ReviewQueueEntry, filters: QueueFilte
 /** Each key's values deduplicated and sorted, empty keys dropped, so equal filters compare equal. */
 export function normalizeQueueFilters(filters: QueueFilters): QueueFilters {
   const out: QueueFilters = {};
-  for (const key of QUEUE_FILTER_KEYS) {
+  for (const key of REVIEW_QUEUE_FILTER_KEYS) {
     const values = [...new Set((filters[key] ?? []).filter((value) => value !== ""))].sort();
     if (values.length > 0) out[key] = values;
   }
@@ -231,7 +251,7 @@ export function normalizeQueueFilters(filters: QueueFilters): QueueFilters {
  */
 export function encodeQueueFilters(filters: QueueFilters): string {
   const normal = normalizeQueueFilters(filters);
-  return QUEUE_FILTER_KEYS.flatMap((key) => {
+  return REVIEW_QUEUE_FILTER_KEYS.flatMap((key) => {
     const values = normal[key];
     return values === undefined ? [] : [`${key}=${values.map(encodeURIComponent).join(",")}`];
   }).join("&");
@@ -302,7 +322,7 @@ export const INITIAL_REVIEW_QUEUE: ReviewQueueState = { entries: [], filters: {}
 
 export type ReviewQueueEvent =
   | { type: "loaded"; entries: readonly ReviewQueueEntry[]; failures?: readonly QueueReadFailure[] }
-  | { type: "set-filter"; key: QueueFilterKey; values: readonly string[] }
+  | { type: "set-filter"; key: ReviewQueueFilterKey; values: readonly string[] }
   | { type: "clear-filters" }
   | { type: "open-url"; query: string };
 
@@ -355,9 +375,26 @@ const failureLine = (failure: QueueReadFailure): string =>
     failure.exitCode === null ? "no exit code" : `exit ${failure.exitCode}`
   })${failure.detail === undefined || failure.detail === "" ? "" : `: ${failure.detail}`}`;
 
-export function reviewQueueView(state: ReviewQueueState): ReviewQueueView {
+export type ReviewQueueSort = "priority" | "impact" | "blocked" | "manual";
+
+export function reviewQueueView(
+  state: ReviewQueueState,
+  sort: ReviewQueueSort = "priority",
+  manual: readonly string[] = [],
+): ReviewQueueView {
   const kept = state.entries.filter((entry) => matchesQueueFilters(entry, state.filters));
-  const sorted = sortQueueEntries(kept);
+  const positions = new Map(manual.map((key, index) => [key, index]));
+  const sorted = kept.sort((a, b) => {
+    const rank =
+      sort === "impact"
+        ? present(impactOf(a), impactOf(b), -1)
+        : sort === "blocked"
+          ? Number(isReviewBlocked(b)) - Number(isReviewBlocked(a))
+          : sort === "manual"
+            ? present(positions.get(a.key), positions.get(b.key), 1)
+            : 0;
+    return rank || compareQueueEntries(a, b);
+  });
   const view: ReviewQueueView = {
     sections: REVIEW_ACTIONS.map((action) => ({
       action,

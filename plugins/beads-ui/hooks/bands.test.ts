@@ -8,7 +8,6 @@ import {
   clockStamp,
   LEASE_DEAD_MS,
   LEASE_KEY,
-  type StoreSnapshot,
   storeReads,
   storeSnapshotOf,
   wakeFileName,
@@ -24,14 +23,17 @@ import {
   countOf,
   countScript,
   exit,
+  HANG,
   INVENTORY_PATH,
   inventoryOf,
   keyOf,
+  NO_STORE_WHERE,
   OPEN_LIST,
   ok,
   onBoard,
   PANE_PROPS,
   plainLine,
+  REFRESHER_LEASE,
   REFRESHER_TOKEN,
   type Script,
   SESSION,
@@ -122,12 +124,24 @@ function storeOf(path: string, issues: readonly Counted[], at: number, windows =
 /** The host snapshot as the refresher writes it, its heartbeat `beatAt`. */
 function snapshotOf(
   stores: Readonly<Record<string, readonly Counted[]>>,
-  options: { beatAt?: number; failed?: string[]; stoppedAt?: number; token?: string } = {},
+  options: {
+    beatAt?: number;
+    failed?: string[];
+    omitError?: boolean;
+    stoppedAt?: number;
+    token?: string;
+  } = {},
 ): string {
   const beatAt = options.beatAt ?? START_MS - 10_000;
-  const entries: StoreSnapshot[] = Object.entries(stores).map(([path, issues]) =>
+  const entries = Object.entries(stores).map(([path, issues]) =>
     options.failed?.includes(path)
-      ? { path, name: nameOf(path), ok: false, readAt: beatAt, error: "exit 1, database is locked" }
+      ? {
+          path,
+          name: nameOf(path),
+          ok: false,
+          readAt: beatAt,
+          error: options.omitError ? undefined : "exit 1, database is locked",
+        }
       : storeOf(path, issues, beatAt),
   );
   return JSON.stringify({
@@ -241,9 +255,20 @@ describe("the band's format (T-1B.10)", () => {
     await started($, on, { refresher: true, files: LIVE });
 
     expect(await line($, "store")).toBe(
-      "[bd] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
+      "[bd][all] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
     );
     expect(await line($, "own")).toBeUndefined();
+    expect(await line($, "all")).toBeUndefined();
+  });
+
+  test("should draw no band when neither the session name nor its store resolves", async ($, on) => {
+    await started($, on, {
+      refresher: true,
+      files: LIVE,
+      script: (key) => (key === "bd where" ? NO_STORE_WHERE : undefined),
+    });
+
+    expect(await (await band($)).find({ key: "beads-band" })).toBeUndefined();
   });
 
   test("should explain the band's glyphs in the pane's help", async ($, on) => {
@@ -987,13 +1012,60 @@ describe("the pane's refresh", () => {
 
     expect(lists()).toBe(first);
   });
+});
 
-  test("should draw no band when no store can be read", async ($, on) => {
+describe("unavailable band counts", () => {
+  test("should draw the exit code when every direct count fails", async ($, on) => {
     await started($, on, {
-      script: (key) => (key === LIST || isCount(key) ? exit(1, "no beads database") : undefined),
+      script: (key) => (isCount(key) ? exit(7, "database is locked") : undefined),
     });
 
+    expect(await line($, "unavailable")).toBe("[bd] counts unavailable (exit 7)");
+  });
+
+  test("should draw one error line when every count in the refresher snapshot failed", async ($, on) => {
+    const files = { ...LIVE, [SNAPSHOT]: snapshotOf(STORES, { failed: Object.keys(STORES) }) };
+    await started($, on, named("test-firstmate-1", { refresher: true, files }));
+
+    const ui = await band($);
+    expect(await line($, "unavailable")).toBe("[bd] counts unavailable (exit 1)");
+    expect(await ui.find({ key: "beads-band:all" })).toBeUndefined();
+    expect(await ui.find({ key: "beads-band:own" })).toBeUndefined();
+    expect(JSON.stringify(await ui.drawn())).toContain('"color":"error"');
+  });
+
+  test("should name the timeout when no direct count returns", async ($, on) => {
+    await started($, on, { script: (key) => (isCount(key) ? HANG : undefined) });
+
+    expect(await line($, "unavailable")).toBe(
+      "[bd] counts unavailable (timed out or could not start)",
+    );
+  });
+
+  test("should give a generic reason when the failed snapshot omits it", async ($, on) => {
+    const files = {
+      ...LIVE,
+      [SNAPSHOT]: snapshotOf(STORES, { failed: Object.keys(STORES), omitError: true }),
+    };
+    await started($, on, { refresher: true, files });
+
+    expect(await line($, "unavailable")).toBe("[bd] counts unavailable (read failed)");
+  });
+
+  test("should draw nothing while the refresher's first read is pending", async ($, on) => {
+    const w = await started($, on, { files: { [INVENTORY_PATH]: INVENTORY }, script: starts });
+
     expect(await (await band($)).find({ key: "beads-band" })).toBeUndefined();
+    expect(w.keys().filter(isCount)).toEqual([]);
+    w.files.set(
+      REFRESHER_LEASE,
+      JSON.stringify({ token: REFRESHER_TOKEN, pid: 4242, beatAt: START_MS + BEAT_MS }),
+    );
+    w.files.set(SNAPSHOT, snapshotOf(STORES));
+    await w.clock.advance(BEAT_MS);
+    expect(await line($, "store")).toBe(
+      "[bd][all] 6 tasks (1 in progress, 1 blocked, 3 open, 1 done last 24h)",
+    );
   });
 });
 
@@ -1127,12 +1199,12 @@ describe("the session a daemon-hosted session draws for (BU-ylx.6.9)", () => {
     expect(w.files.has(registry("ops-vm-2"))).toBe(true);
   });
 
-  test("should draw the single [bd] line and never the firstmate's form when a daemon-hosted session has no name of its own", async ($, on) => {
+  test("should draw a single [bd][all] line when a daemon-hosted session has no name of its own", async ($, on) => {
     await started($, on, hosted());
 
     expect(await line($, "all")).toBeUndefined();
     expect(await line($, "own")).toBeUndefined();
-    expect(await line($, "store")).toMatch(/^\[bd\] \d+ tasks /);
+    expect(await line($, "store")).toMatch(/^\[bd\]\[all\] \d+ tasks /);
   });
 
   test("should draw [bd][all] over [fm] when the daemon hosts the firstmate itself", async ($, on) => {
@@ -1264,7 +1336,7 @@ describe("the name Claude Code recorded for a session ai c did not start", () =>
     await started($, on, resumed(on, { "4242.json": record(SESSION_ID, "brisk-otter", "auto") }));
 
     expect(await line($, "own")).toBeUndefined();
-    expect(await line($, "store")).toMatch(/^\[bd\] \d+ tasks /);
+    expect(await line($, "store")).toMatch(/^\[bd\]\[all\] \d+ tasks /);
   });
 
   test("should count every owner in its store when two records name the session differently", async ($, on) => {
@@ -1275,7 +1347,7 @@ describe("the name Claude Code recorded for a session ai c did not start", () =>
     await started($, on, resumed(on, records));
 
     expect(await line($, "own")).toBeUndefined();
-    expect(await line($, "store")).toMatch(/^\[bd\] \d+ tasks /);
+    expect(await line($, "store")).toMatch(/^\[bd\]\[all\] \d+ tasks /);
   });
 
   test("should count every owner in its store when Claude Code will not say which session it is", async ($, on) => {
@@ -1287,6 +1359,6 @@ describe("the name Claude Code recorded for a session ai c did not start", () =>
     );
 
     expect(await line($, "own")).toBeUndefined();
-    expect(await line($, "store")).toMatch(/^\[bd\] \d+ tasks /);
+    expect(await line($, "store")).toMatch(/^\[bd\]\[all\] \d+ tasks /);
   });
 });

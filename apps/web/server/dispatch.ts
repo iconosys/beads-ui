@@ -24,6 +24,7 @@ import {
 } from "@beads-ui/core";
 import type { BdResult } from "@sergeiwallace/beads-ui-bd-node";
 import { filterAllowed } from "./allowlist.ts";
+import { CONCURRENT_STORES, inTurn } from "./concurrency.ts";
 import { readUserConfig } from "./config.ts";
 import { DispatchRefused } from "./dispatch-service.ts";
 import { Serial } from "./dispatch-store/common.ts";
@@ -215,7 +216,7 @@ export interface HeldRow {
   joined?: { repo: string; issue: Issue };
 }
 
-type HeldRead =
+export type HeldRead =
   | { state: "unset"; message: string }
   | { state: "failed"; failure: ReadFailure }
   | { state: "ok"; rows: HeldRow[] };
@@ -256,36 +257,84 @@ interface TaskRead {
   failures: ReadFailure[];
 }
 
-async function readTasks(open: readonly OpenStore[]): Promise<TaskRead> {
+async function readTasks(open: readonly OpenStore[], feed?: ApiContext["feed"]): Promise<TaskRead> {
   const read: TaskRead = { issues: [], failures: [] };
-  for (const store of open) {
-    const board = await store.bd.board();
-    if (board.kind !== "ok") {
-      const reply = bdFailure("bd list", board).body as {
-        error: { message: string; exitCode?: number | null };
-      };
+  const boards = await inTurn(
+    open.map((store) => async () => {
+      const board = await feed?.read(store, true);
+      if (board?.ok) return { store, issues: board.issues };
+      if (board?.failedRead === "issues") {
+        return { store, error: (board.reply.body as { error: ApiError }).error };
+      }
+      const result = await store.bd.board();
+      if (result.kind === "ok") return { store, issues: result.value };
+      return { store, error: (bdFailure("bd list", result).body as { error: ApiError }).error };
+    }),
+    CONCURRENT_STORES,
+  );
+  for (const { store, issues, error } of boards) {
+    if (error !== undefined) {
       read.failures.push({
         source: `${store.repository}: bd list`,
-        exitCode: reply.error.exitCode ?? null,
-        detail: reply.error.message,
+        exitCode: error.exitCode ?? null,
+        detail: error.message,
       });
       continue;
     }
-    for (const issue of board.value) read.issues.push({ repo: store.repository, issue });
+    for (const issue of issues) read.issues.push({ repo: store.repository, issue });
   }
   return read;
 }
 
-/** The held items the host's allowlist permits, open and current, each joined to its issue. */
-async function readHeld(
+type ReadCommand = (argv: readonly string[]) => Promise<Run>;
+const runReviewCommand: ReadCommand = (argv) => run(argv, { timeoutMs: REVIEW_TIMEOUT_MS });
+
+type CachedCommand = { key: string; at: number; result: Promise<Run> };
+const commands = new WeakMap<ApiContext, Map<string, CachedCommand>>();
+
+function cachedCommand(
+  context: ApiContext,
+  open: readonly OpenStore[],
+  verb: "review" | "options",
+  keep: (stdout: string) => boolean,
+): ReadCommand {
+  return (argv) => {
+    const feed = context.feed;
+    const heads = feed?.cacheKey(open);
+    if (feed === undefined || heads === undefined) return runReviewCommand(argv);
+    const key = JSON.stringify([heads, argv]);
+    const entries = commands.get(context) ?? new Map<string, CachedCommand>();
+    commands.set(context, entries);
+    const previous = entries.get(verb);
+    if (previous?.key === key && feed.cacheTime() - previous.at < feed.maxReadAgeMs) {
+      return previous.result;
+    }
+    const entry: CachedCommand = {
+      key,
+      at: Infinity,
+      result: runReviewCommand(argv).then((outcome) => {
+        if (outcome.kind === "exited" && outcome.exitCode === 0 && keep(outcome.stdout)) {
+          entry.at = feed.cacheTime();
+        } else if (entries.get(verb) === entry) {
+          entries.delete(verb);
+        }
+        return outcome;
+      }),
+    };
+    entries.set(verb, entry);
+    return entry.result;
+  };
+}
+
+export async function readHeld(
   context: ApiContext,
   settings: DispatchSettings,
   open: readonly OpenStore[],
-  issues: TaskRead["issues"],
+  read: ReadCommand = runReviewCommand,
 ): Promise<HeldRead> {
   if (settings.held === undefined) return { state: "unset", message: REVIEW_UNSET };
   const argv = [...heldBase(settings.held), "review", "--scope", "pair", "--json"];
-  const outcome = await run(argv, { timeoutMs: REVIEW_TIMEOUT_MS });
+  const outcome = await read(argv);
   if (outcome.kind !== "exited") {
     return { state: "failed", failure: runFailure(HELD_REVIEW_SOURCE, outcome, REVIEW_TIMEOUT_MS) };
   }
@@ -314,22 +363,31 @@ async function readHeld(
     context.health,
     "the held store",
   );
-  const rows = kept.map(({ item, store }): HeldRow => {
-    const row: HeldRow = { item, repository: store?.repository ?? item.store };
-    const joined = issues.find(
-      ({ issue }) =>
-        item.task !== "none" && (issue.id === item.task || issue.displayId === item.task),
-    );
-    if (joined !== undefined) row.joined = joined;
-    return row;
-  });
+  const rows = kept.map(({ item, store }) => ({
+    item,
+    repository: store?.repository ?? item.store,
+  }));
   return { state: "ok", rows };
+}
+
+function joinHeld(rows: HeldRow[], issues: TaskRead["issues"]): void {
+  const byId = new Map<string, TaskRead["issues"][number]>();
+  for (const entry of issues) {
+    for (const id of [entry.issue.id, entry.issue.displayId]) {
+      if (id !== undefined && !byId.has(id)) byId.set(id, entry);
+    }
+  }
+  for (const row of rows) {
+    const joined = row.item.task === "none" ? undefined : byId.get(row.item.task);
+    if (joined !== undefined) row.joined = joined;
+  }
 }
 
 /** The structured-options command's stdout for `paths`, or why it could not be read. */
 async function readOptions(
   settings: DispatchSettings,
   paths: readonly string[],
+  read: ReadCommand = runReviewCommand,
 ): Promise<{ state: "ok"; stdout: string } | { state: "failed"; failure: ReadFailure }> {
   const flagLike = paths.find((path) => path.startsWith("-"));
   if (flagLike !== undefined) {
@@ -344,7 +402,7 @@ async function readOptions(
   }
   const held = settings.held ?? [];
   const argv = [...heldBase(held), "options", "--scope", "pair", "--", ...paths];
-  const outcome = await run(argv, { timeoutMs: REVIEW_TIMEOUT_MS });
+  const outcome = await read(argv);
   if (outcome.kind !== "exited" || outcome.stdout.trim() === "") {
     return {
       state: "failed",
@@ -389,36 +447,17 @@ async function openStores(context: ApiContext): Promise<OpenStore[]> {
 
 /** The Review view's read: held items with their options, blocked and in-progress tasks. */
 async function reviewRoute(_request: ApiRequest, context: ApiContext): Promise<ApiReply> {
-  const settings = await readDispatchSettings(context);
-  const open = await openStores(context);
-  const tasks = await readTasks(open);
-  const held = await readHeld(context, settings, open, tasks.issues);
-  let options:
-    | { state: "ok"; stdout: string }
-    | { state: "failed"; failure: ReadFailure }
-    | {
-        state: "unset";
-      } = { state: "unset" };
+  const at = Date.now();
+  const [settings, open] = await Promise.all([readDispatchSettings(context), openStores(context)]);
+  const [tasks, { held, options }] = await Promise.all([
+    readTasks(open, context.feed),
+    reviewHeld(context, settings, open),
+  ]);
   if (held.state === "ok") {
-    cache.set(context, {
-      at: Date.now(),
-      rows: new Map(held.rows.map((row) => [row.item.path, row])),
-    });
-    const paths = new Set(held.rows.map((row) => row.item.path));
-    const read =
-      held.rows.length === 0
-        ? { state: "ok" as const, stdout: '{"version":1,"items":[]}' }
-        : await readOptions(settings, []);
-    if (read.state === "failed") options = read;
-    else {
-      const kept = optionsFor(read.stdout, paths);
-      options =
-        kept === undefined
-          ? {
-              state: "failed",
-              failure: { source: HELD_OPTIONS_SOURCE, exitCode: 0, detail: OPTIONS_UNREADABLE },
-            }
-          : { state: "ok", stdout: kept };
+    joinHeld(held.rows, tasks.issues);
+    const previous = cache.get(context);
+    if (previous === undefined || previous.at <= at) {
+      cache.set(context, { at, rows: new Map(held.rows.map((row) => [row.item.path, row])) });
     }
   }
   const shownTasks = tasks.issues.filter(({ issue }) =>
@@ -439,6 +478,52 @@ async function reviewRoute(_request: ApiRequest, context: ApiContext): Promise<A
   };
 }
 
+async function reviewHeld(context: ApiContext, settings: DispatchSettings, open: OpenStore[]) {
+  const held = await readHeld(
+    context,
+    settings,
+    open,
+    cachedCommand(context, open, "review", (stdout) => {
+      const parsed = parseReviewOutput(stdout);
+      return parsed.ok && !parsed.value.unchanged;
+    }),
+  );
+  let options:
+    | { state: "ok"; stdout: string }
+    | { state: "failed"; failure: ReadFailure }
+    | {
+        state: "unset";
+      } = { state: "unset" };
+  if (held.state === "ok") {
+    const paths = new Set(held.rows.map((row) => row.item.path));
+    const read =
+      held.rows.length === 0
+        ? { state: "ok" as const, stdout: '{"version":1,"items":[]}' }
+        : await readOptions(
+            settings,
+            [],
+            cachedCommand(
+              context,
+              open,
+              "options",
+              (stdout) => optionsFor(stdout, paths) !== undefined,
+            ),
+          );
+    if (read.state === "failed") options = read;
+    else {
+      const kept = optionsFor(read.stdout, paths);
+      options =
+        kept === undefined
+          ? {
+              state: "failed",
+              failure: { source: HELD_OPTIONS_SOURCE, exitCode: 0, detail: OPTIONS_UNREADABLE },
+            }
+          : { state: "ok", stdout: kept };
+    }
+  }
+  return { held, options };
+}
+
 /** The held item `path` names, from the last Review read, or read again when it is not there. */
 async function heldRow(context: ApiContext, path: string): Promise<HeldRow | undefined> {
   const cached = cache.get(context);
@@ -447,9 +532,9 @@ async function heldRow(context: ApiContext, path: string): Promise<HeldRow | und
   if (found !== undefined) return found;
   const settings = await readDispatchSettings(context);
   const open = await openStores(context);
-  const tasks = await readTasks(open);
-  const held = await readHeld(context, settings, open, tasks.issues);
+  const [tasks, held] = await Promise.all([readTasks(open), readHeld(context, settings, open)]);
   if (held.state !== "ok") return undefined;
+  joinHeld(held.rows, tasks.issues);
   const rows = new Map(held.rows.map((row) => [row.item.path, row]));
   cache.set(context, { at: Date.now(), rows });
   return rows.get(path);
@@ -741,10 +826,13 @@ export async function promptTask(
 
 /** The exact bytes a control-chosen answer records (D-3): each decision's letter, then the statement. */
 export function controlAnswer(
-  choices: readonly { decision: string; key: string; label: string }[],
+  choices: readonly { decision: string; key: string; label: string; feedback?: string }[],
 ): string {
   const lines = choices.map((choice) => `${choice.decision}: (${choice.key}) ${choice.label}`);
-  return `${lines.join("\n")}\n\n${CONTROL_STATEMENT}\n`;
+  const feedback = choices.flatMap(({ decision, feedback }) =>
+    feedback === undefined ? [] : [`${decision} feedback:\n${feedback}`],
+  );
+  return `${[lines.join("\n"), CONTROL_STATEMENT, ...feedback].join("\n\n")}\n`;
 }
 
 interface OptionDecision {
@@ -807,16 +895,25 @@ async function answerRoute(request: ApiRequest, context: ApiContext): Promise<Ap
     const settings = await readDispatchSettings(context);
     const decisions = await decisionsOf(settings, path);
     if (typeof decisions === "string") return refused(decisions, HELD_OPTIONS_SOURCE);
-    const chosen: { decision: string; key: string; label: string }[] = [];
+    const chosen: { decision: string; key: string; label: string; feedback?: string }[] = [];
     for (const decision of decisions) {
       const pick = rawChoices.find(
         (choice) => isObject(choice) && choice.decision === decision.id,
-      ) as { key?: unknown } | undefined;
+      ) as { key?: unknown; feedback?: unknown } | undefined;
       const option = decision.options.find((one) => one.key === pick?.key);
       if (option === undefined) {
         return invalid(`${decision.id} has no chosen option of its own`);
       }
-      chosen.push({ decision: decision.id, key: option.key, label: option.label });
+      if (pick?.feedback !== undefined && typeof pick.feedback !== "string") {
+        return invalid(`${decision.id} feedback must be text`);
+      }
+      const feedback = pick?.feedback?.trim();
+      chosen.push({
+        decision: decision.id,
+        key: option.key,
+        label: option.label,
+        ...(feedback ? { feedback } : {}),
+      });
     }
     if (chosen.length !== rawChoices.length) {
       return invalid("`choices` names a decision this item does not hold");
@@ -1128,9 +1225,7 @@ async function statusRoute(request: ApiRequest, context: ApiContext): Promise<Ap
 async function deliverNowRoute(request: ApiRequest, context: ApiContext): Promise<ApiReply> {
   const id = request.params.id ?? "";
   const by =
-    request.caller.kind === "browser"
-      ? (request.caller.identity ?? "the signed-in user")
-      : "the user";
+    request.caller.kind === "browser" ? (request.caller.identity ?? "the web user") : "the user";
   const done = await context.ladder.deliverNow(id, by);
   if (!done.ok)
     return failure({ kind: "not-held", source: "dispatch ladder", message: done.reason });

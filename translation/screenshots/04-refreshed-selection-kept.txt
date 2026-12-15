@@ -1,0 +1,6 @@
+demo  revision i5ljb61v  4 tasks
+  ◦ P0 demo-qi7 Late arrival from another session
+  ◦ P1 demo-8vp Write the release notes
+> ◦ P2 demo-7ym Triage inbound requests
+  ◦ P2 demo-8zu Fix the flaky parser test
+up/down move, enter opens actions, escape closes

@@ -1,9 +1,17 @@
-import type { ReviewQueueEntry } from "@beads-ui/core";
+import type { Comment, Issue, ReviewQueueEntry } from "@beads-ui/core";
 import type { Skill } from "../composer/skills.ts";
 import type { DispatchStatus, DispatchSummary, SendOptions } from "../composer/types.ts";
 
 /** An answer to a held item: an option per decision chosen with a control, or typed text. */
-export type AnswerInput = { choices: { decision: string; key: string }[] } | { text: string };
+export type AnswerInput =
+  | { choices: { decision: string; key: string; feedback?: string }[] }
+  | { text: string };
+
+export interface ReviewIssueContext {
+  issue: Issue;
+  comments: Comment[] | null;
+  commentsProblem?: string;
+}
 
 /** A held item's Markdown body, as it is being read. */
 export type BodyRead =
@@ -26,5 +34,6 @@ export interface ReviewActions {
   deliverNow?: (id: string) => Promise<unknown>;
   /** A held item's Markdown body. */
   body(entry: ReviewQueueEntry): Promise<string>;
+  issue?(entry: ReviewQueueEntry): Promise<ReviewIssueContext | undefined>;
   loadSkills?: () => Promise<Skill[]>;
 }

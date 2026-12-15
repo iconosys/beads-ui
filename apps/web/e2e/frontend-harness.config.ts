@@ -1,9 +1,15 @@
 import { fileURLToPath } from "node:url";
 import { defineHarnessConfig } from "@sergeiwallace/frontend-test-harness/test";
 import { testJobs } from "../../../scripts/test-jobs.mjs";
+import { budget } from "./budget.ts";
 import { beadsUiAdapter } from "./harness/adapter.ts";
 import { beadsUiFaults } from "./harness/faults.ts";
-import { navLink, TABS } from "./harness/journeys.ts";
+import { navLink, showViews, TABS } from "./harness/journeys.ts";
+
+const BD_CALL_MS = 10_000;
+const REFRESH_MS = 10_000;
+const SETTLE_MS = 5_000;
+const ONE_BD_RETRY_MS = BD_CALL_MS + REFRESH_MS + BD_CALL_MS + SETTLE_MS;
 
 const heavyHosts = (process.env.FTH_HEAVY_HOSTS ?? "")
   .split(",")
@@ -42,6 +48,7 @@ export default defineHarnessConfig({
     async open(page, screen) {
       const tab = TABS.find((entry) => entry.screen === screen);
       if (tab === undefined) throw new Error(`no nav tab for ${screen}`);
+      await showViews(page);
       await navLink(tab.label)(page).click();
     },
     controls: TABS.map((tab) => navLink(tab.label)),
@@ -49,8 +56,8 @@ export default defineHarnessConfig({
   playwright: {
     testDir: ".",
     globalSetup: "./global-setup.ts",
-    timeout: 90_000,
-    expect: { timeout: 15_000 },
+    timeout: budget(90_000),
+    expect: { timeout: budget(ONE_BD_RETRY_MS) },
     fullyParallel: true,
     workers: testJobs(),
     reporter: [["list"]],

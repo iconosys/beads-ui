@@ -1,5 +1,11 @@
 /** Codex companion host controller: shared board transitions, same-store bd-node writes. */
-import { type BoardState, INITIAL_BOARD_STATE, planMove, reduceBoard } from "@beads-ui/core";
+import {
+  type BoardState,
+  CLOSED_STATUS,
+  INITIAL_BOARD_STATE,
+  planMove,
+  reduceBoard,
+} from "@beads-ui/core";
 import type { BdClient } from "../../../packages/bd-node/src/index.ts";
 
 type BoardClient = Pick<BdClient, "board" | "statuses" | "update" | "show">;
@@ -66,6 +72,8 @@ export class SessionBoard {
   }
 
   private async writeMove(id: string, to: string): Promise<void> {
+    if (to === CLOSED_STATUS)
+      throw new Error("Close this task with a reason from the web board or beads_close");
     const plan = planMove(this.current, id, to);
     if (!plan.ok) throw new Error(plan.error.message);
     const issue = this.current.issues.find((one) => one.id === id);

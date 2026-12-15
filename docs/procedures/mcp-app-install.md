@@ -53,10 +53,16 @@ and to `node` too when it is not on the system path.
 | Tool | Who calls it | What it does |
 |---|---|---|
 | `beads_list`, `beads_ready`, `beads_show` | the model or the app | Reads tasks from the stores your allowlist opens |
-| `beads_update_status`, `beads_create`, `beads_close` | the model or the app | Writes a task, guarded on the status it was read in |
+| `beads_update_status`, `beads_create` | the model or the app | Creates a task or moves it from its current status |
+| `beads_close` | the model or the app | Closes a task with the required `reason` argument |
 | `beads_dispatch` | the model | Drafts a prompt for the session that owns a task; sends nothing |
 | `beads_dispatch_send` | the MCP App only | Sends the prompt you typed in the app |
 | `beads_dispatch_confirm` | the MCP App only | Sends a draft you confirmed in the app |
+
+Use `beads_close` for a close. Send `reason` as `<class>: <text>`, for example
+`done: verified the fix`. The default prefixes are `done:`, `superseded:`, `duplicate:`,
+`stale:` and `rejected:`. The web server validates the reason against its configured classes.
+Update existing callers to pass the new argument.
 
 A draft waits until you confirm it, in the board the MCP App shows or in the web app's Review
 view under Drafts. A host that does not advertise the MCP Apps capability, as Claude Code does

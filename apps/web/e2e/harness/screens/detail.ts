@@ -16,10 +16,9 @@ export const DETAIL_SCREENS: readonly Screen<unknown>[] = [
     id: "issue-detail",
     route: (params) =>
       `/issues/${encodeURIComponent(String((params as { id?: string } | undefined)?.id ?? ""))}`,
-    async open(page, { app, seed, signIn }) {
+    async open(page, { app, seed }) {
       const id = seed?.records[0]?.id;
       if (id === undefined) throw new Error("the issue detail needs a seeded issue to open");
-      await signIn();
       await page.goto(new URL(`issues/${encodeURIComponent(id)}`, app.url).toString());
     },
     ready: (page) =>
@@ -35,10 +34,9 @@ export const DETAIL_SCREENS: readonly Screen<unknown>[] = [
     id: "held",
     route: (params) =>
       `/held?path=${encodeURIComponent(String((params as { path?: string } | undefined)?.path ?? ""))}`,
-    async open(page, { app, signIn }) {
+    async open(page, { app }) {
       const store = (app.ctx as { served?: { cwd: string } }).served?.cwd;
       if (store === undefined) throw new Error("the held item screen needs a served store");
-      await signIn();
       const path = heldItemPath(store);
       await page.goto(new URL(`held?path=${encodeURIComponent(path)}`, app.url).toString());
     },

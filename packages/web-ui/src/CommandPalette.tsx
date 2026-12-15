@@ -6,6 +6,7 @@ export interface PaletteCommand {
   label: string;
   /** A second line, such as the card a Move to acts on. */
   detail?: string;
+  searchOnly?: boolean;
   run(): void;
 }
 
@@ -15,6 +16,8 @@ export interface CommandPaletteProps {
   commands: readonly PaletteCommand[];
   /** What the commands act on, shown above the list: the selected card, or that none is. */
   context?: string;
+  scope?: string;
+  initialQuery?: string;
 }
 
 /** True for Ctrl+K, or Cmd+K on a Mac keyboard: the palette's chord. */
@@ -47,13 +50,32 @@ const matches = (command: PaletteCommand, query: string): boolean => {
  * The command palette (D-10): a dialog with a filter field over the commands, the arrow keys to
  * pick one and Enter to run it. One component, so a Base UI combobox can take its place.
  */
-export function CommandPalette({ open, onOpenChange, commands, context }: CommandPaletteProps) {
-  const [query, setQuery] = useState("");
+export function CommandPalette({
+  open,
+  onOpenChange,
+  commands,
+  context,
+  scope,
+  initialQuery = "",
+}: CommandPaletteProps) {
+  const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
+  const [shownOpen, setShownOpen] = useState(open);
+  if (shownOpen !== open) {
+    setShownOpen(open);
+    if (open) {
+      setQuery(initialQuery);
+      setActive(0);
+    }
+  }
   const listId = useId();
+  const searching = query.trim() !== "";
   const shown = useMemo(
-    () => commands.filter((command) => matches(command, query)),
-    [commands, query],
+    () =>
+      commands.filter(
+        (command) => (searching || command.searchOnly !== true) && matches(command, query),
+      ),
+    [commands, query, searching],
   );
   const current = Math.min(active, Math.max(0, shown.length - 1));
 
@@ -64,20 +86,12 @@ export function CommandPalette({ open, onOpenChange, commands, context }: Comman
   };
 
   return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setQuery("");
-          setActive(0);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="bu-backdrop" />
         <Dialog.Popup className="bu-palette" aria-label="Command palette">
           <Dialog.Title className="bu-visually-hidden">Command palette</Dialog.Title>
+          {scope !== undefined && <p className="bu-palette-context">Searching {scope}</p>}
           {context !== undefined && <p className="bu-palette-context">{context}</p>}
           <input
             className="bu-palette-input"
@@ -85,8 +99,8 @@ export function CommandPalette({ open, onOpenChange, commands, context }: Comman
             aria-expanded="true"
             aria-controls={listId}
             aria-activedescendant={shown.length === 0 ? undefined : `${listId}-${current}`}
-            aria-label="Type a command"
-            placeholder="Type a command"
+            aria-label={scope === undefined ? "Type a command" : "Search or type a command"}
+            placeholder={scope === undefined ? "Type a command" : "Search or type a command"}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -127,7 +141,11 @@ export function CommandPalette({ open, onOpenChange, commands, context }: Comman
               </div>
             ))}
           </div>
-          {shown.length === 0 && <p className="bu-palette-empty">No command matches</p>}
+          {shown.length === 0 && (
+            <p className="bu-palette-empty" role="status">
+              {scope === undefined ? "No command matches" : `No match for “${query}” in ${scope}`}
+            </p>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

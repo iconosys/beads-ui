@@ -14,7 +14,6 @@ import {
   runCli,
   SAME_ORIGIN_WRITE,
   send,
-  signIn,
 } from "./auth-env.ts";
 import { createStore, type TestStore } from "./store.ts";
 
@@ -24,7 +23,6 @@ const FAKE_UNBLOCK = fileURLToPath(new URL("./fixtures/fake-unblock.mjs", import
 let store: TestStore;
 let env: HostEnv;
 let server: RunningServer;
-let cookie: string;
 let heldDir: string;
 let clientDir: string;
 let tokens: Record<string, string>;
@@ -68,6 +66,7 @@ async function writeHeld(files: Record<string, string>) {
     await mkdir(join(heldDir, name, ".."), { recursive: true });
     await writeFile(join(heldDir, name), text);
   }
+  server?.feed.forget();
 }
 
 async function resetHeld() {
@@ -117,11 +116,11 @@ function config(extra = "") {
   });
 }
 
-const get = (path: string): Promise<Reply> => send(server, path, { headers: { cookie } });
+const get = (path: string): Promise<Reply> => send(server, path);
 const post = (path: string, body: unknown): Promise<Reply> =>
   send(server, path, {
     method: "POST",
-    headers: { ...SAME_ORIGIN_WRITE, cookie },
+    headers: SAME_ORIGIN_WRITE,
     body: JSON.stringify(body),
   });
 
@@ -152,7 +151,8 @@ beforeAll(async () => {
   await store.bd("update", ids.blocked, "--assignee", "worker@host-c");
   ids.orphan = await store.create("Blocked and unowned", { status: "blocked" });
   ids.open = await store.create("Open task");
-  ids.closed = await store.create("Done task", { status: "closed" });
+  ids.closed = await store.create("Done task");
+  await store.bd("close", ids.closed, "--reason", "done: test");
   env = await hostEnv();
   heldDir = join(env.configHome, "held");
   await resetHeld();
@@ -166,7 +166,6 @@ beforeAll(async () => {
     tokens[host] = issued.stdout.trim();
   }
   server = await startServer({ repoRoot: store.dir, port: 0, clientDir, configEnv: env.configEnv });
-  cookie = await signIn(server);
 });
 
 afterAll(async () => {

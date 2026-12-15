@@ -3,8 +3,10 @@ import {
   type BoardState,
   backlogView,
   boardView,
+  CLOSED_STATUS,
   clockStamp,
   commandById,
+  DEFAULT_CLOSE_REASON_CLASSES,
   decodeQueueFilters,
   EMPTY_FILTER_STATE,
   INITIAL_BOARD_STATE,
@@ -26,9 +28,11 @@ import {
   Analytics,
   Backlog,
   Board,
+  CloseIssueDialog,
   CommandPalette,
   dropIndex,
   HeldDetail,
+  HostedSessions,
   IssueDetail,
   listView,
   type OwnerChoices,
@@ -48,7 +52,16 @@ import {
   useNotify,
   usePaletteChord,
 } from "@sergeiwallace/beads-ui-web-ui";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenuItem, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+  sidebarCookiePinned,
+} from "@/components/ui/sidebar";
 import { pageFeed } from "../src/live/shared-feed.ts";
 import {
   ApiFailure,
@@ -57,24 +70,42 @@ import {
   HandoffPending,
   type IssuePayload,
   type IssueRef,
+  type ProjectTarget,
   type StoredIssue,
   type StoreRead,
-  signOut,
 } from "./api.ts";
 import { base } from "./base.ts";
+import { FleetOutcomes } from "./outcomes.tsx";
+import { ProjectsView } from "./projects.tsx";
 import { ReviewPage, shortcutCommand, TaskComposer, TaskHandoff, useKeymap } from "./review.tsx";
+import {
+  AccountMenu,
+  AppSidebar,
+  type BarAction,
+  DESTINATION_HEADING,
+  focusDestination,
+  OverflowActions,
+  REFRESH_EVENT,
+  SearchButton,
+  StaleNotice,
+  useAppearanceChoices,
+  type ViewGroup,
+} from "./shell.tsx";
 
 /** The views with a page of their own, in the order the nav lists them. */
 const VIEWS = [
-  { view: "board", label: "Board", path: "" },
-  { view: "backlog", label: "Backlog", path: "backlog" },
-  { view: "roadmap", label: "Roadmap", path: "roadmap" },
-  { view: "analytics", label: "Analytics", path: "analytics" },
-  { view: "sessions", label: "Sessions", path: "sessions" },
-  { view: "review", label: "Review", path: "review" },
-  { view: "sprints", label: "Sprints", path: "sprints" },
-  { view: "queue", label: "Queue", path: "queue" },
+  { view: "projects", label: "Projects", path: "projects", group: "Projects" },
+  { view: "board", label: "Board", path: "", group: "Project views" },
+  { view: "backlog", label: "Backlog", path: "backlog", group: "Project views" },
+  { view: "sprints", label: "Sprints", path: "sprints", group: "Project views" },
+  { view: "roadmap", label: "Roadmap", path: "roadmap", group: "Project views" },
+  { view: "analytics", label: "Analytics", path: "analytics", group: "Project views" },
+  { view: "review", label: "Review", path: "review", group: "Work coordination" },
+  { view: "queue", label: "Queue", path: "queue", group: "Work coordination" },
+  { view: "sessions", label: "Sessions", path: "sessions", group: "Work coordination" },
 ] as const;
+
+const VIEW_GROUPS = ["Project views", "Work coordination"] as const;
 
 type ViewName = (typeof VIEWS)[number]["view"];
 /**
@@ -223,6 +254,11 @@ function useBoard(store: string | undefined) {
   const [state, dispatch] = useReducer(reduceBoard, INITIAL_BOARD_STATE);
   const [meta, setMeta] = useState<Meta | undefined>(undefined);
   const [reads, setReads] = useState<StoreRead[]>([]);
+  const [closing, setClosing] = useState<{
+    issue: Issue;
+    ref: IssueRef;
+    store: string | undefined;
+  }>();
   const notify = useNotify();
   const latest = useRef<BoardState>(state);
   latest.current = state;
@@ -276,17 +312,16 @@ function useBoard(store: string | undefined) {
   );
   const edits = useFieldEdits(describeRefusal, load);
 
-  const refreshSeconds = Math.max(10, meta?.refreshSeconds ?? 10);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), refreshSeconds * 1000);
     const onFocus = () => void load();
     window.addEventListener("focus", onFocus);
+    window.addEventListener(REFRESH_EVENT, onFocus);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(REFRESH_EVENT, onFocus);
     };
-  }, [load, refreshSeconds]);
+  }, [load]);
 
   useEffect(() => {
     for (const key of state.refresh) {
@@ -308,15 +343,28 @@ function useBoard(store: string | undefined) {
     notify(failedStale(event) ? "conflict" : "error", title, reason ?? line ?? title);
   };
 
-  const move = (id: string, to: string) => {
+  const move = (
+    id: string,
+    to: string,
+    close?: { ref: IssueRef; shown: string; reason: string },
+  ) => {
     const plan = planMove(latest.current, id, to);
     if (!plan.ok) {
       if (plan.error.kind !== "same-status") notify("error", "Not moved", plan.error.message);
       return;
     }
-    const shown = latest.current.issues.find((issue) => issue.id === id)?.status ?? "";
+    const issue = latest.current.issues.find((candidate) => candidate.id === id);
+    if (issue === undefined) return;
+    if (to === CLOSED_STATUS && close === undefined) {
+      setClosing({ issue, ref: refOf(id), store });
+      return;
+    }
     send(plan.value.event);
-    api.move(refOf(id), to, shown).then(
+    const write =
+      close === undefined
+        ? api.move(refOf(id), to, issue.status)
+        : api.close(close.ref, close.shown, close.reason);
+    write.then(
       (moved) => {
         send({ type: "move-succeeded", id });
         if (moved.via === "queue") {
@@ -470,6 +518,18 @@ function useBoard(store: string | undefined) {
     edits,
     refOf,
     move,
+    closing: closing?.store === store ? closing : undefined,
+    cancelClose: () => setClosing(undefined),
+    confirmClose: (reason: string) => {
+      setClosing(undefined);
+      if (closing !== undefined && closing.store === store) {
+        move(closing.issue.id, CLOSED_STATUS, {
+          ref: closing.ref,
+          shown: closing.issue.status,
+          reason,
+        });
+      }
+    },
     reorder,
     stepList,
     dropList,
@@ -486,6 +546,7 @@ interface DetailRead {
   error?: ReadFailure;
   /** The store a failed read names, so the failure does not wait on the board read to name it. */
   failedIn?: string;
+  holders?: string[];
 }
 
 function useIssue(ref: IssueRef | undefined): [DetailRead | undefined, () => Promise<void>] {
@@ -517,6 +578,9 @@ function useIssue(ref: IssueRef | undefined): [DetailRead | undefined, () => Pro
               message: failure?.message ?? String(error),
             },
             ...(failure?.repository === undefined ? {} : { failedIn: failure.repository }),
+            ...(failure?.kind === "several-stores" && failure.repositories !== undefined
+              ? { holders: failure.repositories }
+              : {}),
           });
         }
         done();
@@ -551,7 +615,6 @@ function useViewRead<T>(
   active: boolean,
   key: string,
   read: (key: string) => Promise<T>,
-  everySeconds?: number,
 ): ViewRead<T> {
   const [state, setState] = useState<ViewRead<T>>({ loading: false });
   const latest = useRef(read);
@@ -579,14 +642,17 @@ function useViewRead<T>(
     };
     load();
     window.addEventListener("focus", load);
-    const timer =
-      everySeconds === undefined ? undefined : window.setInterval(load, everySeconds * 1000);
+    window.addEventListener(REFRESH_EVENT, load);
+    const unfeed = pageFeed(base).subscribe((message) => {
+      if (message.type === "change") load();
+    });
     return () => {
       live = false;
       window.removeEventListener("focus", load);
-      if (timer !== undefined) window.clearInterval(timer);
+      window.removeEventListener(REFRESH_EVENT, load);
+      unfeed();
     };
-  }, [active, key, everySeconds]);
+  }, [active, key]);
   return state;
 }
 
@@ -655,6 +721,24 @@ function ReadState({ read }: { read: ViewRead<unknown> }) {
   return null;
 }
 
+function StoreChooser({ id, stores }: { id: string; stores: readonly string[] }) {
+  return (
+    <article className="bu-detail" aria-labelledby="bu-store-chooser">
+      <h1 id="bu-store-chooser" className="bu-detail-title">
+        {id} is in {stores.length} open stores
+      </h1>
+      <p>Choose the store to open it in.</p>
+      <ul aria-label={`Stores holding ${id}`}>
+        {stores.map((store) => (
+          <li key={store}>
+            <a href={hrefOf({ view: "issue", id, store })}>{store}</a>
+          </li>
+        ))}
+      </ul>
+    </article>
+  );
+}
+
 export function App() {
   const [route, navigate] = useRoute();
   const listStore = route.view === "issue" || route.view === "held" ? undefined : route.store;
@@ -666,6 +750,9 @@ export function App() {
     edits,
     refOf,
     move,
+    closing,
+    cancelClose,
+    confirmClose,
     reorder,
     stepList,
     dropList,
@@ -676,6 +763,7 @@ export function App() {
   } = useBoard(listStore);
   const owners = useOwnerChoices();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
   const keymap = useKeymap();
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const rank = meta?.rank ?? false;
@@ -684,6 +772,7 @@ export function App() {
   );
   const viewStore = listStore ?? ((meta?.repositories ?? []).length > 1 ? null : undefined);
   const storeKey = viewStore ?? "";
+  const outcomes = useViewRead(route.view === "board", "outcomes", api.outcomes);
   const [weeks, setWeeks] = useState(12);
   const [sprint, setSprint] = useState<string | undefined>(undefined);
   const roadmap = useViewRead(
@@ -700,21 +789,23 @@ export function App() {
     route.view === "sessions" && viewStore !== null,
     `sessions ${storeKey}`,
     () => api.sessions(viewStore ?? undefined),
-    Math.max(10, meta?.refreshSeconds ?? 10),
   );
+  const hosted = useViewRead(route.view === "sessions", "hosted-status", () => api.hostedStatus());
   const queueBlocked = queryParam(listQuery, BLOCKED_PARAM) === "1";
   const queueFilters = useMemo(() => decodeQueueFilters(listQuery ?? ""), [listQuery]);
-  const queue = useViewRead(
-    route.view === "queue",
-    `queue ${queueBlocked}`,
-    () => api.queueView(queueBlocked),
-    Math.max(10, meta?.refreshSeconds ?? 10),
+  const queue = useViewRead(route.view === "queue", `queue ${queueBlocked}`, () =>
+    api.queueView(queueBlocked),
   );
+  const projects = useViewRead(route.view === "projects", "projects", () => api.projects());
   const heldPath = route.view === "held" ? route.path : "";
   const held = useViewRead(route.view === "held", `held ${heldPath}`, () => api.heldItem(heldPath));
   const [sprintMode, setSprintMode] = useState<SprintMode>("board");
 
-  usePaletteChord(useCallback(() => setPaletteOpen(true), []));
+  const openPalette = useCallback((query = "") => {
+    setPaletteQuery(query);
+    setPaletteOpen(true);
+  }, []);
+  usePaletteChord(openPalette);
 
   const issueRoute = useCallback(
     (key: string): Route => {
@@ -758,6 +849,18 @@ export function App() {
   const statusNames = useMemo(() => board.columns.map((column) => column.status), [board]);
   const selected = state.issues.find((issue) => issue.id === selectedId);
   const navView = route.view === "issue" || route.view === "held" ? "board" : route.view;
+  const repositories = useMemo(() => meta?.repositories ?? [], [meta]);
+  const resolvedIn =
+    route.view === "issue" &&
+    route.store === undefined &&
+    repositories.length > 1 &&
+    detail?.key === `:${route.id}`
+      ? detail.payload?.repository
+      : undefined;
+  useEffect(() => {
+    if (route.view !== "issue" || resolvedIn === undefined) return;
+    window.history.replaceState(null, "", hrefOf({ ...route, store: resolvedIn }));
+  }, [route, resolvedIn]);
 
   const sprintText = sprintSelectionText(
     parseSprintSelection(queryParam(listQuery, SPRINT_PARAM) ?? "backlog"),
@@ -888,10 +991,36 @@ export function App() {
       list.push({
         id: `go:${entry.view}`,
         label: `Go to ${entry.label}`,
+        detail: "View",
         run: () => navigate({ view: entry.view, store: listStore }),
       });
     }
+    if (repositories.length > 1) {
+      list.push({
+        id: "store:",
+        label: "Switch to All stores",
+        detail: "Store",
+        run: () => navigate({ view: navView, store: undefined }),
+      });
+      for (const repository of repositories) {
+        list.push({
+          id: `store:${repository}`,
+          label: `Switch to ${repository}`,
+          detail: "Store",
+          run: () => navigate({ view: navView, store: repository }),
+        });
+      }
+    }
     list.push(shortcutCommand(keymap));
+    for (const issue of state.issues) {
+      list.push({
+        id: `issue:${issue.id}`,
+        label: `${issue.displayId ?? issue.id} ${issue.title}`,
+        detail: refOf(issue.id).repository ?? meta?.store ?? "",
+        searchOnly: true,
+        run: () => openIssue(issue.id),
+      });
+    }
     return list;
   }, [
     selected,
@@ -903,6 +1032,11 @@ export function App() {
     openIssue,
     listStore,
     keymap,
+    repositories,
+    navView,
+    state.issues,
+    refOf,
+    meta,
   ]);
 
   const pending = useMemo(
@@ -914,7 +1048,6 @@ export function App() {
       ]),
     [state.pending, state.ranking, state.issues, edits],
   );
-  const repositories = meta?.repositories ?? [];
   const failedReads = reads.filter((read) => !read.ok);
 
   const setQueueQuery = (query: string) =>
@@ -951,336 +1084,424 @@ export function App() {
           );
         })();
 
+  const staleText =
+    feedStale === undefined
+      ? undefined
+      : `Live updates stale since ${clockStamp(Date.parse(feedStale), new Date().getTimezoneOffset())}; retrying`;
+  const appearance = useAppearanceChoices();
+  const refresh = () => {
+    window.dispatchEvent(new Event(REFRESH_EVENT));
+    if (route.view === "issue") void reloadDetail();
+  };
+  const barActions: BarAction[] = [
+    {
+      id: "refresh",
+      bar: (
+        <Button variant="ghost" size="sm" className="pointer-coarse:min-h-11" onClick={refresh}>
+          <RefreshCw aria-hidden="true" />
+          Refresh
+        </Button>
+      ),
+      menu: (
+        <DropdownMenuItem onClick={refresh}>
+          <RefreshCw aria-hidden="true" />
+          Refresh
+        </DropdownMenuItem>
+      ),
+    },
+    ...(board.asOf === undefined
+      ? []
+      : [
+          {
+            id: "stamp",
+            bar: (
+              <span className="app-stamp text-xs whitespace-nowrap text-muted-foreground">
+                {board.asOf}
+              </span>
+            ),
+            menu: <DropdownMenuLabel>{board.asOf}</DropdownMenuLabel>,
+          },
+        ]),
+  ];
+  const viewGroups: ViewGroup[] = VIEW_GROUPS.map((group) => ({
+    label: group,
+    views: VIEWS.filter((entry) => entry.group === group).map((entry) => ({
+      view: entry.view,
+      label: entry.label,
+      href: hrefOf({ view: entry.view, store: listStore }),
+      current: route.view === entry.view,
+      go: () => navigate({ view: entry.view, store: listStore }),
+    })),
+  }));
+  const projectsEntry = {
+    view: "projects",
+    label: "Projects",
+    href: hrefOf({ view: "projects", store: listStore }),
+    current: route.view === "projects",
+    go: () => navigate({ view: "projects", store: listStore }),
+  };
+  const targetRoute = (target: ProjectTarget): Route =>
+    target.view === "held"
+      ? { view: "held", path: target.path ?? "" }
+      : { view: target.view, store: target.store, query: target.query };
+  const projectLinks = {
+    href: (target: ProjectTarget) => hrefOf(targetRoute(target)),
+    go: (target: ProjectTarget) => {
+      navigate(targetRoute(target));
+      window.requestAnimationFrame(() => focusDestination()?.focus());
+    },
+  };
+  const destination = VIEWS.find((entry) => entry.view === route.view)?.label;
+  const loadedCount = state.issues.length;
+  const searchedStores =
+    listStore ??
+    (repositories.length > 1
+      ? `all ${repositories.length} stores`
+      : (repositories[0] ?? meta?.store ?? "this store"));
+  const searchScope = `views, stores, commands and the ${loadedCount} ${loadedCount === 1 ? "issue" : "issues"} loaded from ${searchedStores}`;
+
   return (
-    <div className="app">
-      <header className="app-bar">
-        {repositories.length === 0 ? (
-          <span className="app-store" title="The Beads stores this server reads">
-            {meta?.store ?? "beads-ui"}
-          </span>
-        ) : (
-          <select
-            className="bu-select app-store"
-            aria-label="Store"
-            title="The Beads stores this server reads"
-            value={listStore ?? ""}
-            onChange={(event) =>
-              navigate({ view: navView, store: event.target.value || undefined })
-            }
-          >
-            <option value="">All stores</option>
-            {repositories.map((repository) => (
-              <option key={repository} value={repository}>
-                {repository}
-              </option>
-            ))}
-          </select>
-        )}
-        <nav className="app-nav" aria-label="Views">
-          {VIEWS.map((entry) => (
-            <a
-              key={entry.view}
-              href={hrefOf({ view: entry.view, store: listStore })}
-              aria-current={route.view === entry.view ? "page" : undefined}
-              onClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-                event.preventDefault();
-                navigate({ view: entry.view, store: listStore });
-              }}
-            >
-              {entry.label}
-            </a>
-          ))}
-        </nav>
-        <span className="app-stamp">{board.asOf ?? ""}</span>
-        {feedStale === undefined ? null : (
-          <span className="app-stale" role="status">
-            {`Live updates stale since ${clockStamp(Date.parse(feedStale), new Date().getTimezoneOffset())}; retrying`}
-          </span>
-        )}
-        <button
-          type="button"
-          className="bu-button app-palette"
-          onClick={() => setPaletteOpen(true)}
-        >
-          Commands <kbd>Ctrl K</kbd>
-        </button>
-        <button
-          type="button"
-          className="bu-button app-sign-out"
-          onClick={() => {
-            void signOut().finally(() => window.location.reload());
-          }}
-        >
-          Sign out
-        </button>
-      </header>
-      {board.errorLine !== undefined && (
-        <p className="app-error" role="alert">
-          {board.errorLine}
-        </p>
-      )}
-      {failedReads.map((read) => (
-        <p
-          key={read.repository}
-          className="app-error"
-          role="alert"
-          data-failed-store={read.repository}
-        >
-          {read.repository}: {read.error.source ?? "the read"} failed: {read.error.message}
-        </p>
-      ))}
-      {(meta?.problems ?? []).map((problem) => (
-        <p key={problem} className="app-problem">
-          beads-ui.toml: {problem}
-        </p>
-      ))}
-      {(meta?.health ?? []).map((line) => (
-        <p key={line} className="app-problem">
-          {line}
-        </p>
-      ))}
-      <main className="app-main">
-        {route.view === "board" && (
-          <Board
-            view={board}
-            rank={rank}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            issueHref={issueHref}
-            onOpen={openIssue}
-            onMove={move}
-            onReorder={(id, index) => reorder(id, index)}
-            sprintTargets={sprintTargets}
-            onSprint={moveToSprint}
-            renderPriority={renderPriority}
-            renderOwner={renderOwner}
-            {...(repositoryOf === undefined ? {} : { repositoryOf })}
+    <SidebarProvider defaultPinned={sidebarCookiePinned()} navigationFocus={focusDestination}>
+      <AppSidebar
+        projects={projectsEntry}
+        groups={viewGroups}
+        store={{
+          repositories,
+          value: listStore,
+          fallback: meta?.store ?? "beads-ui",
+          onChange: (store) => navigate({ view: navView, store }),
+        }}
+      />
+      <SidebarInset className="app min-w-0">
+        <header className="app-bar @container/bar sticky top-0 z-20 flex h-12 shrink-0 flex-nowrap items-center gap-2 border-b border-border bg-secondary px-2 [--bar-control:2rem] pointer-coarse:h-14 pointer-coarse:[--bar-control:2.75rem]">
+          <SidebarTrigger className="shrink-0 pointer-coarse:size-11" />
+          <SearchButton onOpen={openPalette} />
+          {staleText !== undefined && <StaleNotice text={staleText} />}
+          <OverflowActions actions={barActions} />
+          <AccountMenu
+            appearance={appearance}
+            onSearch={() => openPalette()}
+            shortcut={shortcutCommand(keymap)}
           />
+        </header>
+        {board.errorLine !== undefined && (
+          <p className="app-error" role="alert">
+            {board.errorLine}
+          </p>
         )}
-        {route.view === "backlog" && (
-          <Backlog
-            view={backlog}
-            issue={shownIssue}
-            statuses={statusNames}
-            pending={pending}
-            issueHref={issueHref}
-            onOpen={openIssue}
-            onStatus={move}
-            onPriority={setPriority}
-            sprintTargets={sprintTargets}
-            onSprint={moveToSprint}
-            renderOwner={renderOwner}
-            {...(rank
-              ? {
-                  onStep: (id: string, delta: -1 | 1) => stepList(backlogRows, id, delta),
-                  onDropOnto: (id: string, target: string, below: boolean) =>
-                    dropList(backlogRows, id, target, below),
-                }
-              : {})}
-            {...(repositoryOf === undefined ? {} : { repositoryOf })}
-          />
-        )}
-        {route.view === "sprints" && (
-          <SprintView
-            view={sprintModel}
-            mode={sprintMode}
-            onMode={setSprintMode}
-            onSelect={(selection) =>
-              navigate({
-                view: "sprints",
-                store: listStore,
-                query: withParam(listQuery, SPRINT_PARAM, sprintSelectionText(selection)),
-              })
-            }
-            onDropTo={moveToSprint}
+        {failedReads.map((read) => (
+          <p
+            key={read.repository}
+            className="app-error"
+            role="alert"
+            data-failed-store={read.repository}
           >
-            {sprintMode === "board" ? (
+            {read.repository}: {read.error.source ?? "the read"} failed: {read.error.message}
+          </p>
+        ))}
+        {(meta?.problems ?? []).map((problem) => (
+          <p key={problem} className="app-problem">
+            beads-ui.toml: {problem}
+          </p>
+        ))}
+        {(meta?.health ?? []).map((line) => (
+          <p key={line} className="app-problem">
+            {line}
+          </p>
+        ))}
+        <main
+          className="app-main"
+          aria-labelledby={destination === undefined ? undefined : DESTINATION_HEADING}
+        >
+          {destination !== undefined && (
+            <h1 id={DESTINATION_HEADING} tabIndex={-1} className="sr-only">
+              {destination}
+            </h1>
+          )}
+          {route.view === "board" && (
+            <>
+              <FleetOutcomes
+                snapshot={outcomes.error === undefined ? outcomes.data : { state: "unavailable" }}
+                reviewHref={hrefOf({ view: "review" })}
+              />
               <Board
-                view={sprintBoard}
+                view={board}
                 rank={rank}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
                 issueHref={issueHref}
                 onOpen={openIssue}
                 onMove={move}
-                onReorder={(id, index) => reorder(id, index, sprintModel.list)}
+                onReorder={(id, index) => reorder(id, index)}
                 sprintTargets={sprintTargets}
                 onSprint={moveToSprint}
                 renderPriority={renderPriority}
                 renderOwner={renderOwner}
                 {...(repositoryOf === undefined ? {} : { repositoryOf })}
               />
-            ) : (
-              <Backlog
-                view={listView(sprintModel.list)}
-                issue={shownIssue}
-                statuses={statusNames}
-                pending={pending}
-                issueHref={issueHref}
-                onOpen={openIssue}
-                onStatus={move}
-                onPriority={setPriority}
-                sprintTargets={sprintTargets}
-                onSprint={moveToSprint}
-                renderOwner={renderOwner}
-                {...(rank
-                  ? {
-                      onStep: (id: string, delta: -1 | 1) => stepList(sprintModel.list, id, delta),
-                      onDropOnto: (id: string, target: string, below: boolean) =>
-                        dropList(sprintModel.list, id, target, below),
-                    }
-                  : {})}
-                {...(repositoryOf === undefined ? {} : { repositoryOf })}
-              />
-            )}
-          </SprintView>
-        )}
-        {route.view === "queue" && (
-          <>
-            <ReadState read={queue} />
-            {(queue.data?.reads ?? []).map((read) =>
-              read.ok ? null : (
-                <p key={read.repository} className="app-error" role="alert">
-                  {read.repository}: {read.error.source ?? "the read"} failed: {read.error.message}
-                </p>
-              ),
-            )}
-            {queue.data !== undefined && (
-              <QueueView
-                rows={queue.data.rows}
-                order={queue.data.order}
-                filters={queueFilters}
-                onFilters={(filters: QueueFilters) =>
-                  setQueueQuery(withQueueFilters(listQuery ?? "", filters))
-                }
-                blocked={queueBlocked}
-                onBlocked={(blocked) =>
-                  setQueueQuery(withParam(listQuery, BLOCKED_PARAM, blocked ? "1" : undefined))
-                }
-                issueHref={(row) => hrefOf({ view: "issue", id: row.id, store: row.repository })}
-                onOpen={(row) => navigate({ view: "issue", id: row.id, store: row.repository })}
-              />
-            )}
-          </>
-        )}
-        {route.view === "roadmap" && (
-          <>
-            <PickStore needed={viewStore === null} />
-            <ReadState read={roadmap} />
-            {roadmap.data !== undefined && (
-              <Roadmap
-                view={roadmap.data.view}
-                issueHref={viewIssueHref}
-                onOpen={(id) => navigate(viewIssueRoute(id))}
-              />
-            )}
-          </>
-        )}
-        {route.view === "analytics" && (
-          <>
-            <PickStore needed={viewStore === null} />
-            <ReadState read={analytics} />
-            {analytics.data !== undefined && (
-              <Analytics
-                view={analytics.data.view}
-                sprints={analytics.data.sprints}
-                sprint={analytics.data.sprint}
-                weeks={weeks}
-                cost={analytics.data.cost}
-                historyFailures={analytics.data.histories.failed}
-                issueHref={viewIssueHref}
-                onWeeks={setWeeks}
-                onSprint={(name) => setSprint(name === "" ? undefined : name)}
-              />
-            )}
-          </>
-        )}
-        {route.view === "sessions" && (
-          <>
-            <PickStore needed={viewStore === null} />
-            <ReadState read={sessions} />
-            {sessions.data !== undefined && (
-              <Sessions
-                view={sessions.data.view}
-                queueError={
-                  sessions.data.queueError === undefined
-                    ? undefined
-                    : {
-                        source: sessions.data.queueError.source ?? "the work queue",
-                        message: sessions.data.queueError.message,
-                      }
-                }
-                issueHref={(row) => {
-                  const task = row.currentTask;
-                  if (task === undefined) return undefined;
-                  const here = task.repo === undefined || task.repo === sessions.data?.store;
-                  return here ? viewIssueHref(task.id) : undefined;
-                }}
-              />
-            )}
-          </>
-        )}
-        {route.view === "issue" && (
-          <IssueDetail
-            loading={detail?.payload === undefined && detail?.error === undefined}
-            issue={detail?.payload?.issue}
-            repository={
-              detail?.payload?.repository ??
-              detail?.failedIn ??
-              route.store ??
-              (repositories.length === 1 ? repositories[0] : undefined)
-            }
-            issueError={detail?.error}
-            comments={detail?.payload?.comments ?? null}
-            commentsError={
-              detail?.payload?.commentsError === undefined
-                ? undefined
-                : {
-                    source: detail.payload.commentsError.source ?? "bd comments",
-                    message: detail.payload.commentsError.message,
+            </>
+          )}
+          {route.view === "backlog" && (
+            <Backlog
+              view={backlog}
+              issue={shownIssue}
+              statuses={statusNames}
+              pending={pending}
+              issueHref={issueHref}
+              onOpen={openIssue}
+              onStatus={move}
+              onPriority={setPriority}
+              sprintTargets={sprintTargets}
+              onSprint={moveToSprint}
+              renderOwner={renderOwner}
+              {...(rank
+                ? {
+                    onStep: (id: string, delta: -1 | 1) => stepList(backlogRows, id, delta),
+                    onDropOnto: (id: string, target: string, below: boolean) =>
+                      dropList(backlogRows, id, target, below),
                   }
-            }
-            issueHref={(id) =>
-              hrefOf({ view: "issue", id, store: detail?.payload?.repository ?? route.store })
-            }
-            ownerPicker={detailOwner}
-          />
-        )}
-        {route.view === "held" && (
-          <HeldDetail
-            loading={held.data === undefined && held.error === undefined}
-            item={held.data?.item}
-            store={held.data?.store}
-            body={held.data?.body}
-            bodyError={held.data?.bodyError}
-            options={held.data?.options}
-            optionsError={held.data?.optionsError}
-            error={
-              held.error === undefined
-                ? undefined
-                : { source: held.error.source, message: held.error.message }
-            }
-          />
-        )}
-        {route.view === "review" && <ReviewPage />}
-        {route.view === "issue" && detail?.payload !== undefined && (
-          <>
-            <TaskHandoff id={detail.payload.issue.id} repository={detail.payload.repository} />
-            <TaskComposer id={detail.payload.issue.id} repository={detail.payload.repository} />
-          </>
-        )}
-      </main>
+                : {})}
+              {...(repositoryOf === undefined ? {} : { repositoryOf })}
+            />
+          )}
+          {route.view === "sprints" && (
+            <SprintView
+              view={sprintModel}
+              mode={sprintMode}
+              onMode={setSprintMode}
+              onSelect={(selection) =>
+                navigate({
+                  view: "sprints",
+                  store: listStore,
+                  query: withParam(listQuery, SPRINT_PARAM, sprintSelectionText(selection)),
+                })
+              }
+              onDropTo={moveToSprint}
+            >
+              {sprintMode === "board" ? (
+                <Board
+                  view={sprintBoard}
+                  rank={rank}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  issueHref={issueHref}
+                  onOpen={openIssue}
+                  onMove={move}
+                  onReorder={(id, index) => reorder(id, index, sprintModel.list)}
+                  sprintTargets={sprintTargets}
+                  onSprint={moveToSprint}
+                  renderPriority={renderPriority}
+                  renderOwner={renderOwner}
+                  {...(repositoryOf === undefined ? {} : { repositoryOf })}
+                />
+              ) : (
+                <Backlog
+                  view={listView(sprintModel.list)}
+                  issue={shownIssue}
+                  statuses={statusNames}
+                  pending={pending}
+                  issueHref={issueHref}
+                  onOpen={openIssue}
+                  onStatus={move}
+                  onPriority={setPriority}
+                  sprintTargets={sprintTargets}
+                  onSprint={moveToSprint}
+                  renderOwner={renderOwner}
+                  {...(rank
+                    ? {
+                        onStep: (id: string, delta: -1 | 1) =>
+                          stepList(sprintModel.list, id, delta),
+                        onDropOnto: (id: string, target: string, below: boolean) =>
+                          dropList(sprintModel.list, id, target, below),
+                      }
+                    : {})}
+                  {...(repositoryOf === undefined ? {} : { repositoryOf })}
+                />
+              )}
+            </SprintView>
+          )}
+          {route.view === "projects" && (
+            <ProjectsView
+              data={projects.data}
+              error={projects.error}
+              links={projectLinks}
+              onRetry={() => window.dispatchEvent(new Event(REFRESH_EVENT))}
+            />
+          )}
+          {route.view === "queue" && (
+            <>
+              <ReadState read={queue} />
+              {(queue.data?.reads ?? []).map((read) =>
+                read.ok ? null : (
+                  <p key={read.repository} className="app-error" role="alert">
+                    {read.repository}: {read.error.source ?? "the read"} failed:{" "}
+                    {read.error.message}
+                  </p>
+                ),
+              )}
+              {queue.data !== undefined && (
+                <QueueView
+                  rows={queue.data.rows}
+                  order={queue.data.order}
+                  filters={queueFilters}
+                  onFilters={(filters: QueueFilters) =>
+                    setQueueQuery(withQueueFilters(listQuery ?? "", filters))
+                  }
+                  blocked={queueBlocked}
+                  onBlocked={(blocked) =>
+                    setQueueQuery(withParam(listQuery, BLOCKED_PARAM, blocked ? "1" : undefined))
+                  }
+                  issueHref={(row) => hrefOf({ view: "issue", id: row.id, store: row.repository })}
+                  onOpen={(row) => navigate({ view: "issue", id: row.id, store: row.repository })}
+                />
+              )}
+            </>
+          )}
+          {route.view === "roadmap" && (
+            <>
+              <PickStore needed={viewStore === null} />
+              <ReadState read={roadmap} />
+              {roadmap.data !== undefined && (
+                <Roadmap
+                  view={roadmap.data.view}
+                  issueHref={viewIssueHref}
+                  onOpen={(id) => navigate(viewIssueRoute(id))}
+                />
+              )}
+            </>
+          )}
+          {route.view === "analytics" && (
+            <>
+              <PickStore needed={viewStore === null} />
+              <ReadState read={analytics} />
+              {analytics.data !== undefined && (
+                <Analytics
+                  view={analytics.data.view}
+                  sprints={analytics.data.sprints}
+                  sprint={analytics.data.sprint}
+                  weeks={weeks}
+                  cost={analytics.data.cost}
+                  historyFailures={analytics.data.histories.failed}
+                  issueHref={viewIssueHref}
+                  onWeeks={setWeeks}
+                  onSprint={(name) => setSprint(name === "" ? undefined : name)}
+                />
+              )}
+            </>
+          )}
+          {route.view === "sessions" && (
+            <>
+              <PickStore needed={viewStore === null} />
+              <ReadState read={sessions} />
+              {sessions.data !== undefined && (
+                <Sessions
+                  view={sessions.data.view}
+                  queueError={
+                    sessions.data.queueError === undefined
+                      ? undefined
+                      : {
+                          source: sessions.data.queueError.source ?? "the work queue",
+                          message: sessions.data.queueError.message,
+                        }
+                  }
+                  issueHref={(row) => {
+                    const task = row.currentTask;
+                    if (task === undefined) return undefined;
+                    const here = task.repo === undefined || task.repo === sessions.data?.store;
+                    return here ? viewIssueHref(task.id) : undefined;
+                  }}
+                />
+              )}
+              <ReadState read={hosted} />
+              {hosted.data !== undefined && <HostedSessions view={hosted.data.view} />}
+            </>
+          )}
+          {route.view === "issue" && detail?.holders !== undefined && (
+            <StoreChooser id={route.id} stores={detail.holders} />
+          )}
+          {route.view === "issue" && detail?.holders === undefined && (
+            <IssueDetail
+              loading={detail?.payload === undefined && detail?.error === undefined}
+              issue={detail?.payload?.issue}
+              repository={
+                detail?.payload?.repository ??
+                detail?.failedIn ??
+                route.store ??
+                (repositories.length === 1 ? repositories[0] : undefined)
+              }
+              issueError={detail?.error}
+              comments={detail?.payload?.comments ?? null}
+              commentsError={
+                detail?.payload?.commentsError === undefined
+                  ? undefined
+                  : {
+                      source: detail.payload.commentsError.source ?? "bd comments",
+                      message: detail.payload.commentsError.message,
+                    }
+              }
+              issueHref={(id) =>
+                hrefOf({ view: "issue", id, store: detail?.payload?.repository ?? route.store })
+              }
+              ownerPicker={detailOwner}
+            />
+          )}
+          {route.view === "held" && (
+            <HeldDetail
+              loading={held.data === undefined && held.error === undefined}
+              item={held.data?.item}
+              store={held.data?.store}
+              body={held.data?.body}
+              bodyError={held.data?.bodyError}
+              options={held.data?.options}
+              optionsError={held.data?.optionsError}
+              error={
+                held.error === undefined
+                  ? undefined
+                  : { source: held.error.source, message: held.error.message }
+              }
+            />
+          )}
+          {route.view === "review" && (
+            <ReviewPage
+              issueHref={(entry) =>
+                entry.task === undefined
+                  ? undefined
+                  : hrefOf({
+                      view: "issue",
+                      id: entry.task,
+                      ...(entry.repo === undefined ? {} : { store: entry.repo }),
+                    })
+              }
+            />
+          )}
+          {route.view === "issue" && detail?.payload !== undefined && (
+            <>
+              <TaskHandoff id={detail.payload.issue.id} repository={detail.payload.repository} />
+              <TaskComposer id={detail.payload.issue.id} repository={detail.payload.repository} />
+            </>
+          )}
+        </main>
+      </SidebarInset>
+      {closing !== undefined && (
+        <CloseIssueDialog
+          label={closing.issue.displayId ?? closing.ref.id}
+          classes={meta?.closeReasonClasses ?? DEFAULT_CLOSE_REASON_CLASSES}
+          onCancel={cancelClose}
+          onConfirm={confirmClose}
+        />
+      )}
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         commands={commands}
+        scope={searchScope}
+        initialQuery={paletteQuery}
         context={
           selected === undefined
             ? "No card selected: select one on the Board to move it"
             : `Selected: ${selected.displayId ?? selected.id} ${selected.title}`
         }
       />
-    </div>
+    </SidebarProvider>
   );
 }

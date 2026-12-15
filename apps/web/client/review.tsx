@@ -29,7 +29,8 @@ import {
   ShortcutSettings,
 } from "@sergeiwallace/beads-ui-web-ui";
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
-import { ApiFailure, dispatchApi, type ReviewPayload } from "./api.ts";
+import { ApiFailure, api, dispatchApi, type ReviewPayload } from "./api.ts";
+import { REFRESH_EVENT } from "./shell.tsx";
 
 const KEYMAP_STORAGE = "beads-ui.keymap";
 const SHORTCUTS = [...DEFAULT_SHORTCUTS, ...REVIEW_SHORTCUTS];
@@ -147,11 +148,26 @@ export const reviewActions: ReviewActions = {
         throw failureOf(error, "held show");
       },
     ),
+  issue: async (entry) => {
+    if (entry.task === undefined) return undefined;
+    const detail = await api.issue({ id: entry.task, repository: entry.repo });
+    return {
+      issue: detail.issue,
+      comments: detail.comments,
+      ...(detail.commentsError === undefined
+        ? {}
+        : { commentsProblem: detail.commentsError.message }),
+    };
+  },
   loadSkills: () => dispatchApi.skills().then((reply) => reply.skills),
 };
 
 /** The Review view's page: the read, the URL's filters and the shortcut setting. */
-export function ReviewPage() {
+export function ReviewPage({
+  issueHref,
+}: {
+  issueHref: (entry: ReviewQueueEntry) => string | undefined;
+}) {
   const keymap = useKeymap();
   const [state, send] = useReducer(reduceReviewQueue, INITIAL_REVIEW_QUEUE, (initial) =>
     reduceReviewQueue(initial, { type: "open-url", query: window.location.search }),
@@ -185,10 +201,12 @@ export function ReviewPage() {
   useEffect(() => {
     load();
     window.addEventListener("focus", load);
+    window.addEventListener(REFRESH_EVENT, load);
     const onPop = () => send({ type: "open-url", query: window.location.search });
     window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("focus", load);
+      window.removeEventListener(REFRESH_EVENT, load);
       window.removeEventListener("popstate", onPop);
     };
   }, [load]);
@@ -228,8 +246,9 @@ export function ReviewPage() {
         </p>
       ))}
       {payload === undefined && error === undefined ? (
-        <p className="bu-dim" aria-busy="true">
-          Reading the review queue...
+        <p className="app-review-loading" role="status">
+          <strong>Reading the review queue…</strong>
+          <span>Loading decisions, blockers and tasks from your stores.</span>
         </p>
       ) : (
         <ReviewQueue
@@ -239,6 +258,7 @@ export function ReviewPage() {
           {...(payload?.held.state === "unset" ? { heldUnset: payload.held.message } : {})}
           actions={reviewActions}
           keymap={keymap}
+          issueHref={issueHref}
         />
       )}
     </div>

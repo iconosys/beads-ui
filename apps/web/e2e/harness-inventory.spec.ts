@@ -34,7 +34,6 @@ test("should cover every fault and stress row with a journey tagged fault or str
       "fault:offline",
       "fault:serialised-backend",
       "fault:server-restart",
-      "fault:session-expiry",
       "fault:slow-backend",
       "stress:double-submit",
       "stress:large-data",

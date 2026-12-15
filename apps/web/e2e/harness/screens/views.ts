@@ -29,7 +29,7 @@ function view(
     route: () => `/${path}`,
     ready: (page) => viewReady(page, evidence),
     landmarks: {
-      nav: (page) => page.getByRole("navigation").first(),
+      nav: (page) => page.getByRole("navigation", { name: "Views" }),
       main,
     },
     scope: ".app-main",
@@ -59,12 +59,12 @@ export const VIEW_SCREENS: readonly Screen<unknown>[] = [
       rows: cards,
       states: {
         async "dialog:command-palette"(page) {
-          await page.getByRole("button", { name: /^Commands/ }).click();
+          await page.getByRole("button", { name: /^Search/ }).click();
           await page.getByRole("dialog", { name: "Command palette" }).waitFor();
         },
         async "menu:move-to"(page) {
           await page
-            .getByRole("button", { name: /^Move .+ to$/ })
+            .getByRole("button", { name: /^Move to, .+$/ })
             .first()
             .click();
           await page.getByRole("menu").waitFor();
@@ -81,7 +81,7 @@ export const VIEW_SCREENS: readonly Screen<unknown>[] = [
       states: {
         async "menu:owner-picker"(page) {
           await page
-            .getByRole("button", { name: /^Owner of / })
+            .getByRole("button", { name: /\. Change owner of / })
             .first()
             .click();
           await page.getByRole("menu").waitFor();

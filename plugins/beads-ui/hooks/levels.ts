@@ -308,12 +308,25 @@ export class BandLevels {
     toggle: { open: boolean; onOpen: () => void; onClose: () => void },
   ): RenderElement | undefined {
     const lines = this.tally.lines;
-    if (lines.length === 0) return undefined;
+    const first = lines[0];
+    if (first === undefined) return undefined;
     const columns = Math.max(1, size.columns);
     const maxRows = Math.max(1, size.maxRows ?? DEFAULT_MAX_ROWS);
-    const state = this.state();
     const surface = bandSurface(elements, { columns, maxRows });
     const { Box, Button } = surface.ui;
+    const drawText = (line: BandLine, room: number) =>
+      summaryLine(surface, line, summaryPieces(line, Math.max(0, room)), {
+        color: colorOf,
+        press: (part) => this.press({ type: "count", line: line.key, part }),
+      });
+    if (first.key === "unavailable") {
+      return Box({
+        key: "beads-band",
+        flexDirection: "column",
+        children: [drawText(first, columns)],
+      });
+    }
+    const state = this.state();
     const controls = [
       Button({
         key: EXPAND_KEY,
@@ -341,11 +354,7 @@ export class BandLevels {
       controls.length;
     const drawLine = (line: BandLine, i: number) => {
       const room = i === 0 ? columns - controlColumns : columns;
-      const pieces = summaryPieces(line, Math.max(0, room));
-      const text = summaryLine(surface, line, pieces, {
-        color: colorOf,
-        press: (part) => this.press({ type: "count", line: line.key, part }),
-      });
+      const text = drawText(line, room);
       if (i > 0) return text;
       return Box({
         key: "beads-band:first",

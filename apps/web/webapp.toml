@@ -1,0 +1,11 @@
+id = "beads"
+title = "Beads UI"
+short_name = "Beads"
+health = "/healthz"
+dependencies = ["beads-store"]
+theme_color = "#14161a"
+background_color = "#14161a"
+start = ["beads-member"]
+health_failures_before_restart = 3
+poll_interval_seconds = 30
+max_backoff_seconds = 60

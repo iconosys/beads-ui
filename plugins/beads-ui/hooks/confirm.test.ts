@@ -126,9 +126,14 @@ describe("the delete confirmation", () => {
     const { w, pane, confirm, since } = await deleting($, on, "BU-mg2.3");
 
     await confirm.press({ key: "close-instead" });
+    expect((await confirm.find({ key: "close-reason" }))?.props.value).toBe("done: ");
+    expect(since().some((key) => key.startsWith("bd close "))).toBe(false);
+    await confirm.input({ key: "close-reason", text: "done: ", kind: "submit" });
+    expect(since().some((key) => key.startsWith("bd close "))).toBe(false);
+    await confirm.input({ key: "close-reason", text: "done: test", kind: "submit" });
     await w.clock.settle();
 
-    expect(since()).toContain("bd close BU-mg2.3");
+    expect(since()).toContain("bd close BU-mg2.3 --reason done: test");
     expect(
       since().filter((key) => key.startsWith("bd delete") && !key.includes("--dry-run")),
     ).toEqual([]);
@@ -149,6 +154,7 @@ describe("the delete confirmation", () => {
     });
     closedYet = true;
     await confirm.press({ key: "close-instead" });
+    await confirm.input({ key: "close-reason", text: "done: test", kind: "submit" });
     await w.clock.settle();
 
     expect((await pane.find({ key: "undo-line" }))?.text).toBe(

@@ -2,8 +2,10 @@ import {
   type BdArgv,
   type BdWhere,
   boardReadArgvs,
+  CLOSED_STATUS,
   type Comment,
   closeArgv,
+  closeGuardRevision,
   commentAddArgv,
   commentsArgv,
   createArgv,
@@ -51,6 +53,10 @@ export interface CallOptions {
 
 export interface UpdateOptions extends CallOptions, UpdateGuard {}
 
+export interface CloseOptions extends CallOptions {
+  ifStatus?: string;
+}
+
 export interface CreateOptions extends CallOptions {
   parent?: string;
 }
@@ -75,11 +81,11 @@ export interface BdClient {
   listBy(argv: BdArgv, options?: CallOptions): Promise<BdResult<Issue[]>>;
   /** A `bd count --by-status` read core built, by status. */
   count(argv: BdArgv, options?: CallOptions): Promise<BdResult<Record<string, number>>>;
-  /** One bd call; a stale guard returns `stale` and is never retried. */
+  /** A stale guard returns `stale` and is never retried. */
   update(id: string, fields: UpdateFields, options?: UpdateOptions): Promise<BdResult<void>>;
   /** Returns the new issue's hash id; display-id minting is a later step over it (D-9). */
   create(quickAdd: QuickAdd, options?: CreateOptions): Promise<BdResult<string>>;
-  close(id: string, options?: CallOptions): Promise<BdResult<void>>;
+  close(id: string, reason: string, options?: CloseOptions): Promise<BdResult<void>>;
   /** The store's Dolt head (`bd vc status --json`): its commit moves with every write. */
   head(options?: CallOptions): Promise<BdResult<string>>;
   /**
@@ -187,6 +193,44 @@ export function createBdClient(options: BdClientOptions): BdClient {
     }
   }
 
+  const show: BdClient["show"] = (id, callOptions) => {
+    const argv = showArgv(id);
+    return call(argv, callOptions, (out) => {
+      const missing = notFound(id, out);
+      if (missing !== undefined) return missing;
+      const result = parsed(argv, out, parseBdShow);
+      if (result.kind !== "ok") return result;
+      const [issue] = result.value;
+      return issue === undefined
+        ? { kind: "notFound", id, stderr: out.stderr }
+        : { kind: "ok", value: issue };
+    });
+  };
+
+  function write(id: string, argv: BdArgv, callOptions: CallOptions, guarded: boolean) {
+    return call<void>(argv, callOptions, (out) => {
+      if (out.exitCode === 0) return { kind: "ok", value: undefined };
+      if (guarded && out.exitCode === STALE_WRITE_EXIT) {
+        return { kind: "stale", id, exitCode: STALE_WRITE_EXIT, stderr: out.stderr };
+      }
+      return notFound(id, out) ?? exitFailure(argv, out);
+    });
+  }
+
+  async function withCloseGuard(
+    id: string,
+    guard: UpdateOptions,
+    run: (revision: string) => Promise<BdResult<void>>,
+  ): Promise<BdResult<void>> {
+    const current = await show(id, guard);
+    if (current.kind !== "ok") return current;
+    const revision = closeGuardRevision(current.value, guard);
+    if (revision.ok) return run(revision.value);
+    const { kind, message } = revision.error;
+    if (kind === "stale") return { kind, id, exitCode: STALE_WRITE_EXIT, stderr: message };
+    return { kind: "failed", exitCode: 1, stderr: message, message };
+  }
+
   return {
     list(callOptions) {
       const argv = listArgv();
@@ -226,19 +270,7 @@ export function createBdClient(options: BdClientOptions): BdClient {
         };
       });
     },
-    show(id, callOptions) {
-      const argv = showArgv(id);
-      return call(argv, callOptions, (out) => {
-        const missing = notFound(id, out);
-        if (missing !== undefined) return missing;
-        const result = parsed(argv, out, parseBdShow);
-        if (result.kind !== "ok") return result;
-        const [issue] = result.value;
-        return issue === undefined
-          ? { kind: "notFound", id, stderr: out.stderr }
-          : { kind: "ok", value: issue };
-      });
-    },
+    show,
     statuses(callOptions) {
       const argv = statusesArgv();
       return call(argv, callOptions, (out) => parsed(argv, out, parseBdStatuses));
@@ -264,26 +296,24 @@ export function createBdClient(options: BdClientOptions): BdClient {
     update(id, fields, updateOptions = {}) {
       const guarded =
         updateOptions.ifStatus !== undefined || updateOptions.ifAssignee !== undefined;
-      const argv = updateArgv(id, fields, updateOptions);
-      return call(argv, updateOptions, (out) => {
-        if (out.exitCode === 0) return { kind: "ok", value: undefined };
-        if (guarded && out.exitCode === STALE_WRITE_EXIT) {
-          return { kind: "stale", id, exitCode: STALE_WRITE_EXIT, stderr: out.stderr };
-        }
-        return notFound(id, out) ?? exitFailure(argv, out);
-      });
+      const run = (revision?: string) =>
+        write(id, updateArgv(id, fields, updateOptions, revision), updateOptions, guarded);
+      return fields.status === CLOSED_STATUS && guarded
+        ? withCloseGuard(id, updateOptions, run)
+        : run();
     },
     create(quickAdd, createOptions = {}) {
       const { parent } = createOptions;
       const argv = createArgv(quickAdd, parent === undefined ? {} : { parent });
       return call(argv, createOptions, (out) => parsed(argv, out, parseBdCreatedId));
     },
-    close(id, callOptions) {
-      const argv = closeArgv(id);
-      return call(argv, callOptions, (out) => {
-        if (out.exitCode === 0) return { kind: "ok", value: undefined };
-        return notFound(id, out) ?? exitFailure(argv, out);
-      });
+    async close(id, reason, callOptions = {}) {
+      if (callOptions.ifStatus === undefined) {
+        return write(id, closeArgv(id, reason), callOptions, false);
+      }
+      return withCloseGuard(id, callOptions, (revision) =>
+        write(id, closeArgv(id, reason, revision), callOptions, true),
+      );
     },
     head(callOptions) {
       const argv = headArgv();

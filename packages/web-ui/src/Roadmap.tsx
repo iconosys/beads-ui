@@ -88,9 +88,9 @@ export function Roadmap(props: RoadmapProps) {
   const name = (id: string) => byId.get(id)?.label ?? id;
   return (
     <section className="bu-roadmap" aria-labelledby="bu-roadmap-title">
-      <h1 id="bu-roadmap-title" className="bu-view-title">
+      <h2 id="bu-roadmap-title" className="bu-view-title">
         Roadmap
-      </h1>
+      </h2>
       <p className="bu-dim" role="status">
         {view.bars.length === 0
           ? view.undated.length === 0

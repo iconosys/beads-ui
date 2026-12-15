@@ -19,16 +19,20 @@ describe("the handoff status on a task", () => {
       view("handoff sent", "the published store: bd show BU-1 names receiver-1"),
       view("handoff complete", "receipt from holder-1@host-b: verify exited 0", true),
     ];
-    const read = vi.fn(() => Promise.resolve(states.shift() ?? view("unexpected", "x", true)));
+    let step = 0;
+    const read = vi.fn(() => Promise.resolve(states[step]));
     render(<HandoffStatus read={read} pollMs={10} />);
     expect(await screen.findByText("handoff pending to receiver-1")).toBeTruthy();
+    step = 1;
     expect(await screen.findByText("handoff sent")).toBeTruthy();
+    step = 2;
     expect(await screen.findByText("handoff complete")).toBeTruthy();
     expect(screen.getByLabelText("Owner handoff").textContent).toContain(
       "from receipt from holder-1@host-b: verify exited 0; holder-1@host-b to receiver-1@host-b",
     );
+    const readsAtComplete = read.mock.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(readsAtComplete);
   });
 
   it("should show what the server reads in the store beside a pending handoff, as an observation only", async () => {

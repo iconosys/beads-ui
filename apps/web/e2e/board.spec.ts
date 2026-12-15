@@ -3,6 +3,37 @@ import { card, column, columnIds, expect, test, written } from "./fixtures.ts";
 const CATEGORY_ORDER = ["active", "wip", "frozen", "done"];
 
 test.describe("the Board", () => {
+  test("should collect a class and reason before closing a card", async ({ app, page }) => {
+    const id = await app.store.create("Close from the board");
+    await page.goto(app.url);
+    await card(page, id)
+      .getByRole("button", { name: `Move to, ${id}` })
+      .click();
+    await page.getByRole("menuitem", { name: "closed", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `Close ${id}` });
+    const reason = dialog.getByRole("textbox", { name: "Close reason" });
+    const confirm = dialog.getByRole("button", { name: "Close task" });
+    await expect(reason).toHaveValue("done: ");
+    await expect(confirm).toBeDisabled();
+    await expect(dialog.getByRole("option")).toHaveText([
+      "done",
+      "superseded",
+      "duplicate",
+      "stale",
+      "rejected",
+    ]);
+    await dialog.getByLabel("Close reason class").selectOption("duplicate");
+    await expect(reason).toHaveValue("duplicate: ");
+    await reason.fill("duplicate: test issue");
+    const response = written(page, id, "close");
+    await confirm.click();
+    expect((await response).status()).toBe(200);
+    expect(await app.store.show(id)).toMatchObject({
+      status: "closed",
+      close_reason: "duplicate: test issue",
+    });
+  });
+
   test("should render one column per bd status, grouped by category in bd's order", async ({
     app,
     page,

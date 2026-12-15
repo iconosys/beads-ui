@@ -11,7 +11,6 @@ import {
   repoName,
   SAME_ORIGIN_WRITE,
   send,
-  signIn,
 } from "./auth-env.ts";
 import { createStore, type TestStore } from "./store.ts";
 
@@ -53,10 +52,9 @@ const start = () =>
   startServer({ repoRoot: store.dir, port: 0, clientDir, configEnv: env.configEnv });
 
 async function prompt(server: RunningServer, task: string, text: string): Promise<string> {
-  const cookie = await signIn(server);
   const reply = await send(server, "/api/dispatch/prompt", {
     method: "POST",
-    headers: { ...SAME_ORIGIN_WRITE, cookie },
+    headers: SAME_ORIGIN_WRITE,
     body: JSON.stringify({ repo: repoName(store.dir), task, text }),
   });
   expect(reply.status, reply.text).toBe(201);

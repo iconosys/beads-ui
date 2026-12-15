@@ -10,16 +10,17 @@ export const SPEC_TITLES: readonly (readonly [string, string])[] = [
     "analytics.spec.ts",
     "should show cost and tokens for an issue closed with a session id where an export is configured",
   ],
-  [
-    "auth.spec.ts",
-    "should open the Board from the one-time link and leave no token in the URL or in browser storage",
-  ],
-  ["auth.spec.ts", "should refuse the link a second time and set no cookie"],
-  ["auth.spec.ts", "should show the sign-in page, and no Board, without a session"],
-  ["auth.spec.ts", "should open on the session cookie alone, with no token in its URL"],
+  ["app-shell.spec.ts", "scopes pin persistence and restores it after drawer mode"],
+  ["app-shell.spec.ts", "preserves bold in the composer"],
+  ["app-shell.spec.ts", "works when preference storage is unavailable"],
+  ["app-shell.spec.ts", "keeps existing links, filters and shortcuts under both mount paths"],
+  ["app-shell.spec.ts", "searches loaded issues and views across store scope"],
+  ["app-shell.spec.ts", "exposes account and overflow actions as menuitems"],
+  ["app-shell.spec.ts", "keeps the detail title as the heading of an issue"],
+  ["app-shell.spec.ts", "names every shell landmark and control for assistive technology"],
+  ["auth.spec.ts", "should open the Board and write from the same origin without a cookie"],
+  ["auth.spec.ts", "should open the event stream without cookies or URL credentials"],
   ["auth.spec.ts", "should refuse a form post and a fetch from another origin, and write nothing"],
-  ["auth.spec.ts", "should revoke the session on the server and clear its cookie"],
-  ["auth.spec.ts", "should refuse a request with forged Tailscale identity headers and no session"],
   ["backlog.spec.ts", "should list open issues by priority, then rank, then age"],
   ["backlog.spec.ts", "should write a row's priority and status with guarded writes"],
   [
@@ -27,6 +28,7 @@ export const SPEC_TITLES: readonly (readonly [string, string])[] = [
     "should show a conflict toast and keep the store's value when the status changed elsewhere",
   ],
   ["board.spec.ts", "should render one column per bd status, grouped by category in bd's order"],
+  ["board.spec.ts", "should collect a class and reason before closing a card"],
   [
     "board.spec.ts",
     "should write the status with a guarded update when a card is dropped on a column",
@@ -55,6 +57,10 @@ export const SPEC_TITLES: readonly (readonly [string, string])[] = [
   ],
   [
     "detail.spec.ts",
+    "should raise a Trusted Types violation for a string script sink and run nothing",
+  ],
+  [
+    "detail.spec.ts",
     "should render a held item's full Markdown body with its option card above it",
   ],
   [
@@ -69,11 +75,50 @@ export const SPEC_TITLES: readonly (readonly [string, string])[] = [
     "mcp-app.spec.ts",
     "should confirm a typed prompt in the view before calling the send tool, and call nothing when it is cancelled",
   ],
+  [
+    "palette-preview.spec.ts",
+    "should keep the current palette by default and remember a chosen preview across pages",
+  ],
+  [
+    "palette-preview.spec.ts",
+    "should render Harbor with readable colors on Board and Review in light and dark",
+  ],
+  [
+    "palette-preview.spec.ts",
+    "should render Linen with readable colors on Board and Review in light and dark",
+  ],
   ["palette.spec.ts", "should move the selected card without a drag when Move to runs from Ctrl+K"],
   ["palette.spec.ts", "should open on Cmd+K too"],
+  ["projects.spec.ts", "lists only current authorized stores and their correct destinations"],
+  ["projects.spec.ts", "offers pair review and distinguishes session fallback"],
+  ["projects.spec.ts", "keeps projects reachable under both mounts and at 320"],
   [
     "rank.spec.ts",
     "should write a key between the new neighbours and renumber no other card when a card is dragged within its column",
+  ],
+  ["review-interactions.spec.ts", "should announce the first load and paginate a live-sized queue"],
+  ["review-interactions.spec.ts", "should sort and filter by priority, impact, and blocked state"],
+  [
+    "review-interactions.spec.ts",
+    "should reorder decisions and blockers and retain their manual order",
+  ],
+  [
+    "review-interactions.spec.ts",
+    "should use the keyboard to browse items and disclose held and Beads details",
+  ],
+  ["review.spec.ts", "should show the recommended option in the queue and send option feedback"],
+  ["review.spec.ts", "should send general feedback when none of the options fit"],
+  [
+    "responsive-board.spec.ts",
+    "should shrink tracks to 13rem, then scroll the board within the page",
+  ],
+  [
+    "responsive-board.spec.ts",
+    "should keep long card fields readable and keep focus when the column shrinks",
+  ],
+  [
+    "responsive-board.spec.ts",
+    "should keep additional status lanes in order and handle zero statuses",
   ],
   ["review.spec.ts", "should answer a held decision with one key after the undo window"],
   ["review.spec.ts", "should cancel a one-key answer on Escape and write nothing"],
@@ -106,11 +151,28 @@ export const SPEC_TITLES: readonly (readonly [string, string])[] = [
     "should list the store's assignees and say liveness is unavailable when queue.url is empty",
   ],
   [
+    "shell.spec.ts",
+    "should toggle the sidebar with Ctrl+B outside a text field and not inside one",
+  ],
+  [
+    "shell.spec.ts",
+    "should name every bar control and reach the bar and its menus from the keyboard in order",
+  ],
+  [
     "stores.spec.ts",
     "should show every open store's cards naming their repository, and narrow to the store the picker chooses, in the URL",
   ],
   ["stores.spec.ts", "should keep showing the other stores and name the one that cannot be read"],
   ["stores.spec.ts", "should keep two issues with one id apart and write each to its own store"],
+  [
+    "stores.spec.ts",
+    "should open an issue linked without its store when one open store holds it, and add the store to the URL",
+  ],
+  [
+    "stores.spec.ts",
+    "should ask which store to open when several open stores hold the linked id, and open the one chosen",
+  ],
+  ["stores.spec.ts", "should refuse an issue linked without its store when no open store holds it"],
   ["tabs.spec.ts", "should hold one event stream for two tabs and deliver each change to both"],
   [
     "tabs.spec.ts",
@@ -248,18 +310,6 @@ export const inventory: readonly JourneyInventoryRow[] = [
     "issues/:id",
   ]),
   row("route-held", "screen:held", ["route"], probe("capture"), ["held?path="]),
-  row("route-signed-out", "screen:signed-out", ["route"], journey("sign-out"), [
-    "the 401 sign-in page",
-  ]),
-  row("route-link-fresh", "screen:sign-in-link-fresh", ["route"], probe("capture"), [
-    "api/auth/v1/exchange",
-  ]),
-  row("route-link-used", "screen:sign-in-link-used", ["route"], probe("capture"), [
-    "api/auth/v1/exchange",
-  ]),
-  row("route-link-expired", "screen:sign-in-link-expired", ["route"], probe("capture"), [
-    "api/auth/v1/exchange",
-  ]),
   row("route-mcp-app", "screen:mcp-app", ["route"], probe("capture"), ["ui://beads-ui/board"]),
 
   row(
@@ -283,6 +333,9 @@ export const inventory: readonly JourneyInventoryRow[] = [
     journey("move-a-card-by-menu"),
     ["statusRoute"],
   ),
+  row("mutation-close", "mutation:POST /api/issues/:id/close", ["mutation"], probe("health"), [
+    "closeRoute",
+  ]),
   row(
     "mutation-priority",
     "mutation:POST /api/issues/:id/priority",
@@ -341,10 +394,6 @@ export const inventory: readonly JourneyInventoryRow[] = [
     probe("health"),
     ["drafts.spec.ts"],
   ),
-  row("mutation-logout", "mutation:POST /api/auth/v1/logout", ["mutation"], journey("sign-out"), [
-    "auth.ts logout",
-  ]),
-
   row(
     "keyboard-palette-chord",
     "keyboard:palette-chord",
@@ -379,7 +428,6 @@ export const inventory: readonly JourneyInventoryRow[] = [
   ...[
     "feed-drop",
     "server-restart",
-    "session-expiry",
     "slow-backend",
     "failing-backend",
     "serialised-backend",

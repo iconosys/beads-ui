@@ -13,7 +13,6 @@ import {
   hostEnv,
   repoName,
   runCli,
-  signIn,
 } from "../../../apps/web/test/auth-env.ts";
 import { createStore, type TestStore } from "../../../apps/web/test/store.ts";
 
@@ -27,7 +26,6 @@ export interface World {
   store: TestStore;
   env: HostEnv;
   server: RunningServer;
-  cookie: string;
   /** The receiving host's token, to read what a receiver is offered. */
   receiverToken: string;
   /** Where the fleet tool stand-ins record their calls. */
@@ -83,12 +81,10 @@ export async function startWorld(): Promise<World> {
     clientDir,
     configEnv: env.configEnv,
   });
-  const cookie = await signIn(server);
   return {
     store,
     env,
     server,
-    cookie,
     receiverToken,
     tools,
     url: `http://127.0.0.1:${server.port}/`,

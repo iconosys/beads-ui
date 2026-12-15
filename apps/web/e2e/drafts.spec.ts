@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createStore } from "../test/store.ts";
-import { authorize, expect, serve, test, unbudgeted } from "./fixtures.ts";
+import { budget } from "./budget.ts";
+import { expect, serve, test, unbudgeted } from "./fixtures.ts";
 
 test("should list a drafted MCP prompt under Drafts and send it only when the user confirms it", async ({
   configHome,
@@ -40,7 +41,6 @@ test("should list a drafted MCP prompt under Drafts and send it only when the us
     });
     expect(drafted.status).toBe(201);
 
-    await authorize(page, served);
     await page.goto(new URL("review", served.url).href);
     const drafts = page.getByRole("region", { name: "Drafts" });
     await expect(drafts).toContainText("Rerun the flaky suite");
@@ -49,7 +49,7 @@ test("should list a drafted MCP prompt under Drafts and send it only when the us
     const confirmed = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/drafts/e2e-draft-000000000001/confirm",
-      { timeout: 20_000 },
+      { timeout: budget(20_000) },
     );
     await drafts.getByRole("button", { name: "Confirm and send" }).click();
     expect((await confirmed).status()).toBe(201);

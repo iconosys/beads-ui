@@ -1,0 +1,8 @@
+ Error: Store unreachable: spawn bd ENOENT. Nothing was written.
+
+demo  revision 9nsnkf7s  3 tasks
+> ◦ P1 demo-8vp Write the release notes
+  ◦ P3 demo-8zu Fix the flaky parser test
+  ◦ P3 demo-9um Filed by another session
+Store unreachable: spawn bd ENOENT. Nothing was written.
+up/down move, enter opens actions, escape closes

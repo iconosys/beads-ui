@@ -7,14 +7,15 @@ import {
   shQuote,
   storeHost,
 } from "../test/host-stores.ts";
-import { card, expect, loginLink, type Served, serve, test } from "./fixtures.ts";
+import { budget } from "./budget.ts";
+import { card, expect, type Served, serve, test } from "./fixtures.ts";
 
 let host: StoreHost;
 let served: Served | undefined;
 
 test.beforeEach(async ({ isMobile }) => {
   test.skip(isMobile, "the store registry is exercised once, at 1280 px");
-  test.setTimeout(180_000);
+  test.setTimeout(budget(180_000));
   host = await storeHost();
 });
 
@@ -54,7 +55,7 @@ test("should show every open store's cards naming their repository, and narrow t
     { prefix: "gamma", dir: gamma.dir },
   ]);
   const server = await serveStores(alpha, ["alpha", "beta"]);
-  await page.goto(await loginLink(server));
+  await page.goto(server.url);
 
   await expect(card(page, `alpha:${a}`).locator(".bu-repo")).toHaveText("alpha");
   await expect(card(page, `beta:${b}`).locator(".bu-repo")).toHaveText("beta");
@@ -101,7 +102,7 @@ test("should keep showing the other stores and name the one that cannot be read"
   );
   try {
     const server = await serveStores(alpha, ["alpha", "beta"], { PATH: failing.env.PATH });
-    await page.goto(await loginLink(server));
+    await page.goto(server.url);
 
     await expect(card(page, `alpha:${a}`)).toBeVisible();
     const failed = page.locator('[data-failed-store="beta"]');
@@ -126,7 +127,7 @@ test("should keep two issues with one id apart and write each to its own store",
   ]);
   await host.inventory([{ prefix: "dup", dir: right.dir }]);
   const server = await serveStores(left, ["left", "right"]);
-  await page.goto(await loginLink(server));
+  await page.goto(server.url);
 
   await expect(card(page, "left:dup-1")).toContainText("The left one");
   await expect(card(page, "right:dup-1")).toContainText("The right one");
@@ -136,7 +137,7 @@ test("should keep two issues with one id apart and write each to its own store",
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/issues/dup-1/status",
   );
-  await card(page, "right:dup-1").getByRole("button", { name: "Move dup-1 to" }).click();
+  await card(page, "right:dup-1").getByRole("button", { name: "Move to, dup-1" }).click();
   await page.getByRole("menuitem", { name: "in_progress" }).click();
   const response = await write;
   expect(response.status()).toBe(200);
@@ -146,4 +147,63 @@ test("should keep two issues with one id apart and write each to its own store",
 
   await card(page, "left:dup-1").getByRole("link", { name: "The left one" }).click();
   await expect(page.getByRole("heading", { name: "The left one" })).toBeVisible();
+});
+
+test("should open an issue linked without its store when one open store holds it, and add the store to the URL", async ({
+  page,
+}) => {
+  const [alpha, beta] = await Promise.all([
+    repoStore(join(host.root, "alpha"), { prefix: "alpha" }),
+    repoStore(join(host.root, "beta"), { prefix: "beta" }),
+  ]);
+  const [, b] = await Promise.all([alpha.create("Alpha card"), beta.create("Linked card")]);
+  await host.inventory([{ prefix: "beta", dir: beta.dir }]);
+  const server = await serveStores(alpha, ["alpha", "beta"]);
+
+  await page.goto(`${server.url}issues/${b}`);
+
+  await expect(page.getByRole("heading", { name: "Linked card" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/issues/${b}\\?store=beta$`));
+});
+
+test("should ask which store to open when several open stores hold the linked id, and open the one chosen", async ({
+  page,
+}) => {
+  const [left, right] = await Promise.all([
+    repoStore(join(host.root, "left"), { prefix: "dup" }),
+    repoStore(join(host.root, "right"), { prefix: "dup" }),
+  ]);
+  await Promise.all([
+    left.create("The left one", { id: "dup-1" }),
+    right.create("The right one", { id: "dup-1" }),
+  ]);
+  await host.inventory([{ prefix: "dup", dir: right.dir }]);
+  const server = await serveStores(left, ["left", "right"]);
+
+  await page.goto(`${server.url}issues/dup-1`);
+
+  await expect(page.getByRole("heading", { name: "dup-1 is in 2 open stores" })).toBeVisible();
+  const chooser = page.getByRole("list", { name: "Stores holding dup-1" });
+  await expect(chooser.getByRole("link")).toHaveText(["left", "right"]);
+  await chooser.getByRole("link", { name: "right", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "The right one" })).toBeVisible();
+  await expect(page).toHaveURL(/\/issues\/dup-1\?store=right$/);
+});
+
+test("should refuse an issue linked without its store when no open store holds it", async ({
+  page,
+}) => {
+  const [alpha, beta] = await Promise.all([
+    repoStore(join(host.root, "alpha"), { prefix: "alpha" }),
+    repoStore(join(host.root, "beta"), { prefix: "beta" }),
+  ]);
+  await host.inventory([{ prefix: "beta", dir: beta.dir }]);
+  const server = await serveStores(alpha, ["alpha", "beta"]);
+
+  await page.goto(`${server.url}issues/alpha-missing`);
+
+  await expect(page.getByRole("alert")).toContainText(
+    "no open store on this host holds alpha-missing",
+  );
+  await expect(page.getByRole("heading", { name: "alpha-missing" })).toHaveCount(0);
 });

@@ -44,6 +44,13 @@ export {
   timelineReadArgvs,
   whereArgv,
 } from "./argv.js";
+export {
+  closeGuardRevision,
+  closeReasonHelp,
+  DEFAULT_CLOSE_REASON_CLASSES,
+  defaultCloseReason,
+  validCloseReason,
+} from "./close-reason.js";
 export type {
   Column,
   ColumnOptions,
@@ -230,6 +237,55 @@ export {
   RECEIPT_STATES,
   receiptSource,
 } from "./dispatch-store.js";
+export type {
+  BlocksGraph,
+  BuryContext,
+  BuryEntry,
+  BuryRule,
+  Feed,
+  FeedCandidate,
+  FeedFeature,
+  FeedFeatureValue,
+  FeedFold,
+  FeedItem,
+  FeedKind,
+  FeedKindWeights,
+  FeedOptions,
+  FeedProfile,
+  FeedSettings,
+  FeedWeights,
+  ProfileError,
+} from "./feed.js";
+export {
+  blocksGraph,
+  buryReleased,
+  compareFeedItems,
+  DEFAULT_FEED_PROFILES,
+  DEFAULT_FEED_SETTINGS,
+  FEED_FEATURES,
+  FEED_KINDS,
+  parseFeedProfile,
+  rankFeed,
+  scoreFeedItem,
+  unblocksCount,
+} from "./feed.js";
+export type {
+  FeedFieldType,
+  FeedFilter,
+  FeedFilterError,
+  FeedFilterOp,
+  FeedFilterSchema,
+  FeedFilterTerm,
+} from "./feed-filter.js";
+export {
+  acceptedFeedKeys,
+  applyFeedFilter,
+  describeFeedFilterError,
+  FEED_FILTER_OPS,
+  feedFilterSchema,
+  parseFeedFilter,
+  tokenizeFeedFilter,
+} from "./feed-filter.js";
 export type {
   Filter,
   FilterError,
@@ -439,7 +495,9 @@ export type {
   ReviewAction,
   ReviewQueueEntry,
   ReviewQueueEvent,
+  ReviewQueueFilterKey,
   ReviewQueueSection,
+  ReviewQueueSort,
   ReviewQueueState,
   ReviewQueueView,
 } from "./review-queue.js";
@@ -452,12 +510,15 @@ export {
   goalsOf,
   heldEntry,
   INITIAL_REVIEW_QUEUE,
+  isReviewBlocked,
   matchesQueueFilters,
   NOTHING_TO_REVIEW,
   normalizeQueueFilters,
   QUEUE_FILTER_KEYS,
   REVIEW_ACTIONS,
+  REVIEW_QUEUE_FILTER_KEYS,
   reduceReviewQueue,
+  reviewFilterValues,
   reviewQueueView,
   sortQueueEntries,
   taskEntry,
@@ -693,6 +754,7 @@ export {
   STORE_INVENTORY_FILE,
   SYNC_FAILED_MARK,
   sameStore,
+  unavailableBandLine,
 } from "./views/band.js";
 export type {
   BoardEvent,

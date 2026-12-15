@@ -153,7 +153,7 @@ describe("list reorder and sprint moves on a row", () => {
   it("should move a row to a sprint from its Move to menu, without a drag", async () => {
     const props = renderList();
 
-    await userEvent.click(screen.getByRole("button", { name: "Move r-1 to" }));
+    await userEvent.click(screen.getByRole("button", { name: "Move to, r-1" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Sprint s1" }));
 
     expect(props.onSprint).toHaveBeenCalledWith("r-1", "sprint:s1");

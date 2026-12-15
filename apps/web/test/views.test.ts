@@ -5,14 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../server/server.ts";
-import {
-  type HostEnv,
-  hostConfig,
-  hostEnv,
-  repoName,
-  SAME_ORIGIN_WRITE,
-  signIn,
-} from "./auth-env.ts";
+import { type HostEnv, hostConfig, hostEnv, repoName, SAME_ORIGIN_WRITE } from "./auth-env.ts";
 import { type FakeQueue, startFakeQueue } from "./queue-fake.ts";
 import { createStore, failingBd, slowBd, type TestStore } from "./store.ts";
 
@@ -22,8 +15,6 @@ let clientDir: string;
 let server: RunningServer;
 let queue: FakeQueue;
 const cleanup: (() => Promise<void>)[] = [];
-/** Each started server's session cookie: every route needs one (web app design T-W0.1). */
-const cookies = new Map<RunningServer, string>();
 /** The work queue's repository the tests' leased tasks belong to, on the host's allowlist. */
 const QUEUE_REPO = "demo";
 
@@ -49,21 +40,18 @@ async function start(bdEnv?: NodeJS.ProcessEnv) {
     configEnv: host.configEnv,
     ...(bdEnv === undefined ? {} : { bdEnv }),
   });
-  cookies.set(started, await signIn(started));
   return started;
 }
 
 async function get(path: string, on: RunningServer = server) {
-  const response = await fetch(new URL(path, on.url), {
-    headers: { cookie: cookies.get(on) ?? "" },
-  });
+  const response = await fetch(new URL(path, on.url));
   return { status: response.status, body: await response.json() };
 }
 
 async function post(path: string, body: unknown) {
   const response = await fetch(new URL(path, server.url), {
     method: "POST",
-    headers: { ...SAME_ORIGIN_WRITE, cookie: cookies.get(server) ?? "" },
+    headers: SAME_ORIGIN_WRITE,
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() };
@@ -161,7 +149,7 @@ describe("GET /api/analytics (T-3.3)", () => {
   it("should draw every chart from bd history --events", async () => {
     const done = await store.create("Done work");
     await store.bd("update", done, "--status", "in_progress");
-    await store.bd("close", done);
+    await store.bd("close", done, "--reason", "done: fixture");
     const working = await store.create("Working", { status: "in_progress" });
     const sprintStart = day(-3);
     await created(
@@ -174,7 +162,7 @@ describe("GET /api/analytics (T-3.3)", () => {
     );
     const member = await store.create("Sprint member");
     await store.bd("update", member, "--add-label", "sprint:s1");
-    await store.bd("close", member);
+    await store.bd("close", member, "--reason", "done: fixture");
     await store.bd("update", await store.create("Open member"), "--add-label", "sprint:s1");
 
     const reply = await get("/api/analytics?weeks=2");
@@ -280,7 +268,6 @@ describe("GET /api/analytics (T-3.3)", () => {
       bdEnv: slow.env,
     });
     cleanup.push(started.close);
-    cookies.set(started, await signIn(started));
 
     const reply = await get("/api/analytics?weeks=1", started);
 
@@ -342,9 +329,9 @@ describe("GET /api/analytics (T-3.3)", () => {
 
     it("should show cost and tokens for each issue closed with a session id", async () => {
       const id = await store.create("Closed by a session");
-      await store.bd("close", id, "--session", "session-cost-1");
+      await store.bd("close", id, "--reason", "done: fixture", "--session", "session-cost-1");
       const plain = await store.create("Closed by hand");
-      await store.bd("close", plain);
+      await store.bd("close", plain, "--reason", "done: fixture");
       await writeFile(join(exportDir, "metrics.jsonl"), `${otlp("session-cost-1", 0.42, 1234)}\n`);
       await configure(`[analytics]\ncost_export = "${join(exportDir, "metrics.jsonl")}"\n`);
 

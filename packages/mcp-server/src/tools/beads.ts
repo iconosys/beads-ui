@@ -114,7 +114,8 @@ export function registerBeadsTools(server: McpServer, web: WebClient): void {
     "beads_update_status",
     {
       title: "Move a task",
-      description: "Moves a task to another status, refused if it changed since it was read.",
+      description:
+        "Moves a task to another status, refused if it changed since it was read. Use beads_close to close a task.",
       inputSchema: z.object({ id, to: z.string().min(1).describe("The status to move to"), store }),
     },
     async (args) => {
@@ -164,16 +165,28 @@ export function registerBeadsTools(server: McpServer, web: WebClient): void {
     {
       title: "Close a task",
       description: "Closes a task.",
-      inputSchema: z.object({ id, store }),
+      inputSchema: z.object({
+        id,
+        store,
+        reason: z
+          .string()
+          .trim()
+          .min(1)
+          .describe(
+            `Required class prefix and free text. Default prefixes: ${DEFAULT_CLOSE_REASON_CLASSES.map((name) => `${name}:`).join(", ")}. The web server may configure a different list.`,
+          ),
+      }),
       annotations: { destructiveHint: false },
     },
     async (args) => {
       const reply = await web.post(
         `issues/${encodeURIComponent(args.id)}/close${storeQuery(args.store)}`,
-        {},
+        { reason: args.reason },
       );
       if (!ok(reply)) return refusal("beads_close", reply);
       return textResult(`closed ${args.id}`, { id: args.id, status: "closed" });
     },
   );
 }
+
+import { DEFAULT_CLOSE_REASON_CLASSES } from "@beads-ui/core";

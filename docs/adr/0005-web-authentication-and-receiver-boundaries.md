@@ -6,19 +6,16 @@ Accepted.
 
 ## Context
 
-The browser, MCP server and receiving sessions share a web server but
-hold different credentials. The signed dispatch format is verified by a
-separate repository.
+The browser, MCP server and receiving sessions share a web server.
+The signed dispatch format is verified by a separate repository.
 
 ## Decision
 
-- `apps/web/client/api.ts` sends `X-Beads-UI` on browser writes. A
-  cross-site form cannot set it. Without the header the same-site cookie
-  case receives 403, while a request without the cookie receives 401.
-  `apps/web/server/auth.ts` serializes session-file replacement so an
-  older snapshot cannot overwrite a newer one. Consumers must account
-  for an atomic replacement changing the inode even if size and mtime
-  agree.
+- The server binds loopback and uses tailnet-only Tailscale Serve for
+  remote browser access. The Host allowlist applies to all requests.
+  `apps/web/client/api.ts` sends `X-Beads-UI` on browser writes, and the
+  server checks Fetch Metadata or the configured Origin fallback.
+
 - `apps/web/server/config.ts` takes the owner rule and held command from
   the user's config. A repo's config cannot widen owner permissions or
   name the executable. Store and queue reads, including MCP tool reads,
@@ -46,5 +43,5 @@ separate repository.
 
 ## Consequences
 
-Browser session, MCP and receiver credentials remain separate. A key
+Host admin, MCP and receiver credentials remain separate. A signing key
 rotation preserves verification for outstanding dispatches.

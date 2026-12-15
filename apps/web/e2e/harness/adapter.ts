@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -6,8 +6,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import type { Page } from "@playwright/test";
 import {
   type AppAdapter,
   type AppSurface,
@@ -17,19 +15,18 @@ import {
   journeyRegistry,
   type RunningApp,
   type SeedHandle,
-  type Session,
   type Target,
   templateOnce,
   UnsupportedShape,
 } from "@sergeiwallace/frontend-test-harness";
 import { hostConfig } from "../../test/auth-env.ts";
+import { exec, storeEnv } from "../../test/exec.ts";
 import { CREATED_STORES } from "../../test/run-stores.ts";
 import { createStore } from "../../test/store.ts";
+import { budget } from "../budget.ts";
 import { DECLARED_STATES, INTERACTIONS, inventory } from "./journey-inventory.ts";
 import { journeys } from "./journeys.ts";
 import { screens } from "./screens/index.ts";
-
-const exec = promisify(execFile);
 
 export const BIN = fileURLToPath(new URL("../../bin/beads-ui-web.mjs", import.meta.url));
 const E2E = fileURLToPath(new URL("../", import.meta.url));
@@ -45,6 +42,8 @@ export interface Served {
   env: NodeJS.ProcessEnv;
   cwd: string;
   output(): string;
+  /** How many characters of output the command has printed, the ones `output()` dropped included. */
+  logged(): number;
   stop(): Promise<void>;
 }
 
@@ -82,7 +81,7 @@ async function hostSettings(
   );
   await mkdir(join(configHome, "home"), { recursive: true });
   return {
-    ...process.env,
+    ...storeEnv(),
     HOME: join(configHome, "home"),
     XDG_CONFIG_HOME: configHome,
     XDG_STATE_HOME: join(configHome, "state"),
@@ -123,6 +122,7 @@ export async function serve(
     detached: true,
   });
   let output = "";
+  let logged = 0;
   const exited = () => child.exitCode !== null || child.signalCode !== null;
   const stop = () =>
     new Promise<void>((resolve) => {
@@ -130,29 +130,33 @@ export async function serve(
         resolve();
         return;
       }
+      const grace = budget(STOP_GRACE_MS);
       const kill = setTimeout(() => {
         process.stderr.write(
-          `beads-ui-web (${dir}) did not exit within ${STOP_GRACE_MS} ms of SIGTERM; killing it. Its output ends:\n${output.slice(-4096)}\n`,
+          `beads-ui-web (${dir}) did not exit within ${grace} ms of SIGTERM; killing it. Its output ends:\n${output.slice(-4096)}\n`,
         );
         try {
           if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
         } catch {
           child.kill("SIGKILL");
         }
-      }, STOP_GRACE_MS);
+      }, grace);
       child.once("exit", () => {
         clearTimeout(kill);
         resolve();
       });
       child.kill("SIGTERM");
     });
+  const deadline = budget(START_DEADLINE_MS);
   const url = await new Promise<string>((resolve, reject) => {
     const late = setTimeout(() => {
-      reject(new Error(`beads-ui-web printed no URL within ${START_DEADLINE_MS} ms: ${output}`));
+      reject(new Error(`beads-ui-web printed no URL within ${deadline} ms: ${output}`));
       void stop();
-    }, START_DEADLINE_MS);
+    }, deadline);
     const onData = (chunk: Buffer) => {
-      output = (output + chunk.toString()).slice(-LOG_CAP);
+      const text = chunk.toString();
+      logged += text.length;
+      output = (output + text).slice(-LOG_CAP);
       const match = /at (http:\/\/127\.0\.0\.1:\d+\/)/.exec(output);
       if (match?.[1] !== undefined) {
         clearTimeout(late);
@@ -174,31 +178,11 @@ export async function serve(
     env,
     cwd: dir,
     output: () => output,
+    logged: () => logged,
     stop,
   };
   if (register) currentTest()?.registerApp(servedApp({ served, configHome }));
   return served;
-}
-
-/**
- * The sign-in link the documented host command prints, `beads-ui-web login-link`, for the
- * origin the browser opens the server on; with a label, the session it opens carries it.
- */
-export async function loginLink(served: Served, label?: string): Promise<string> {
-  const { stdout } = await exec(
-    process.execPath,
-    [
-      BIN,
-      "login-link",
-      "--port",
-      String(served.port),
-      "--origin",
-      new URL(served.url).origin,
-      ...(label === undefined ? [] : ["--label", label]),
-    ],
-    { cwd: served.cwd, env: served.env, encoding: "utf8", timeout: 30_000 },
-  );
-  return stdout.trim();
 }
 
 /** The adapter's handles on one app: a served worktree server, or a live deployment. */
@@ -208,21 +192,24 @@ export interface BeadsCtx {
   /** Spec-supplied serve options, kept so a reseed restarts the server the same way. */
   options?: ServeOptions;
   queue?: Server;
-  live?: { origin: string; env: NodeJS.ProcessEnv; port?: number };
-  labels: number;
-  sessionLabels: string[];
+  live?: { origin: string };
 }
 
 const redact = (text: string) => defaultRedact(text);
 
-function servedApp(
-  ctx: Omit<BeadsCtx, "labels" | "sessionLabels"> & { served: Served },
-): RunningApp<BeadsCtx> {
-  const full: BeadsCtx = { ...ctx, labels: 0, sessionLabels: [] };
+const outputSince = (served: Served | undefined, from: number) => {
+  if (served === undefined) return "";
+  const grown = served.logged() - from;
+  return grown <= 0 ? "" : served.output().slice(-grown);
+};
+
+/** A served server as the harness's app; its log starts at `from`, a count `logged()` gave. */
+export function servedApp(ctx: BeadsCtx & { served: Served }, from = 0): RunningApp<BeadsCtx> {
+  const full: BeadsCtx = { ...ctx };
   return {
     url: new URL(ctx.served.url),
     ctx: full,
-    serverLog: () => redact(full.served?.output() ?? "").slice(-LOG_CAP),
+    serverLog: () => redact(outputSince(full.served, from)).slice(-LOG_CAP),
     stop: async () => {
       await full.served?.stop();
       const queue = full.queue;
@@ -392,35 +379,6 @@ async function specTitles(): Promise<string[]> {
   return titles;
 }
 
-const labelFor = (app: RunningApp<BeadsCtx>) => {
-  app.ctx.labels += 1;
-  return `fth-${runId().slice(-4)}-${process.pid}-${app.ctx.labels}`.replace(
-    /[^A-Za-z0-9._-]/g,
-    "-",
-  );
-};
-
-/** Runs `beads-ui-web <args>` as the host's own command, for the served or live server. */
-export async function hostCommand(app: RunningApp<BeadsCtx>, args: string[]): Promise<string> {
-  const { served, live } = app.ctx;
-  if (served !== undefined) {
-    const { stdout } = await exec(process.execPath, [BIN, ...args, "--port", String(served.port)], {
-      cwd: served.cwd,
-      env: served.env,
-      encoding: "utf8",
-      timeout: 30_000,
-    });
-    return stdout;
-  }
-  if (live === undefined) throw new Error("the app has neither a served server nor a live target");
-  const { stdout } = await exec(
-    process.execPath,
-    [BIN, ...args, ...(live.port === undefined ? [] : ["--port", String(live.port)])],
-    { env: live.env, encoding: "utf8", timeout: 30_000 },
-  );
-  return stdout;
-}
-
 async function restart(
   app: RunningApp<BeadsCtx>,
   dir: string,
@@ -459,33 +417,13 @@ export async function stopServer(app: RunningApp<BeadsCtx>): Promise<() => Promi
   return () => restart(app, served.cwd);
 }
 
-/** The labels of every session this app signed in, newest last. */
-export const sessionLabels = (app: RunningApp<BeadsCtx>): string[] => app.ctx.sessionLabels;
-
-/**
- * The beads-ui adapter: boots `beads-ui-web --port 0` in a fresh store with private config, state
- * and HOME (as e2e/fixtures.ts always has), seeds a shape from a once-per-run template store, signs
- * in through a labelled `login-link`, and signs out with `revoke-session --label`.
- */
 export const beadsUiAdapter: AppAdapter<BeadsCtx> = {
   name: "beads-ui",
   async boot(target: Target, bootEnv) {
     if (target.kind === "live") {
-      const origin = new URL(target.origin);
-      const loopback =
-        origin.protocol === "http:" && ["127.0.0.1", "localhost"].includes(origin.hostname);
-      const ctx: BeadsCtx = {
-        live: {
-          origin: target.origin,
-          env: { ...process.env, ...bootEnv.env },
-          ...(loopback && origin.port !== "" ? { port: Number(origin.port) } : {}),
-        },
-        labels: 0,
-        sessionLabels: [],
-      };
       return {
         url: new URL(target.basePath.replace(/^\/?/, ""), `${target.origin.replace(/\/+$/, "")}/`),
-        ctx,
+        ctx: { live: { origin: target.origin } },
         serverLog: () => "",
         stop: async () => undefined,
       };
@@ -518,28 +456,31 @@ export const beadsUiAdapter: AppAdapter<BeadsCtx> = {
       `beads-ui-${shape}`,
       async (dir) => {
         const scratch = await mkdtemp(join(tmpdir(), "beads-ui-web-store-"));
-        const run = (...args: string[]) =>
-          exec("bd", args, { cwd: scratch, encoding: "utf8", timeout: 300_000 });
-        await run("init", "--non-interactive", "--skip-hooks", "-p", "fth");
-        if (rows.length > 0) {
+        try {
+          const run = (...args: string[]) =>
+            exec("bd", args, { cwd: scratch, encoding: "utf8", timeout: budget(300_000) });
+          await run("init", "--non-interactive", "--skip-hooks", "-p", "fth");
+          if (rows.length > 0) {
+            await writeFile(
+              join(scratch, "seed.jsonl"),
+              rows.map((row) => JSON.stringify(row)).join("\n"),
+            );
+            await run("import", "seed.jsonl");
+          }
+          const listed = JSON.parse(
+            (await run("list", "--all", "--limit", "0", "--json")).stdout || "[]",
+          ) as {
+            id: string;
+            title: string;
+          }[];
           await writeFile(
-            join(scratch, "seed.jsonl"),
-            rows.map((row) => JSON.stringify(row)).join("\n"),
+            join(scratch, "records.json"),
+            JSON.stringify(listed.map((r) => ({ id: r.id, visible: [r.id, r.title] }))),
           );
-          await run("import", "seed.jsonl");
+          await cp(scratch, dir, { recursive: true });
+        } finally {
+          await rm(scratch, { recursive: true, force: true });
         }
-        const listed = JSON.parse(
-          (await run("list", "--all", "--limit", "0", "--json")).stdout || "[]",
-        ) as {
-          id: string;
-          title: string;
-        }[];
-        await writeFile(
-          join(scratch, "records.json"),
-          JSON.stringify(listed.map((r) => ({ id: r.id, visible: [r.id, r.title] }))),
-        );
-        await cp(scratch, dir, { recursive: true });
-        await rm(scratch, { recursive: true, force: true });
       },
     );
     const served = app.ctx.served;
@@ -555,26 +496,15 @@ export const beadsUiAdapter: AppAdapter<BeadsCtx> = {
     return { marker: mark, records };
   },
   async signInUrl(app) {
-    const label = labelFor(app);
-    app.ctx.sessionLabels.push(label);
-    const origin =
-      app.ctx.served === undefined
-        ? (app.ctx.live?.origin ?? "")
-        : new URL(app.ctx.served.url).origin;
-    const url = (
-      await hostCommand(app, ["login-link", "--label", label, "--origin", origin])
-    ).trim();
-    return { url, session: { label, createdAt: new Date().toISOString() } };
+    return { url: app.url.href, session: { label: "direct", createdAt: new Date().toISOString() } };
   },
-  async signIn(app, page: Page): Promise<Session> {
+  async signIn(app, page) {
     const { url, session } = await beadsUiAdapter.signInUrl(app);
     await page.goto(url);
-    await page.getByRole("button", { name: "Sign out" }).waitFor();
+    await page.getByRole("button", { name: "Toggle Sidebar" }).waitFor();
     return session;
   },
-  async signOut(app, session) {
-    await hostCommand(app, ["revoke-session", "--label", session.label]);
-  },
+  signOut: async () => undefined,
   dataPolicy: (target) => ({ synthetic: target.kind === "worktree", uploadAllowed: false }),
   async proveSynthetic(app) {
     if (app.ctx.served === undefined) {
@@ -626,11 +556,6 @@ export const beadsUiAdapter: AppAdapter<BeadsCtx> = {
         evidence: ["server/routes.ts ROUTES"],
       });
     }
-    surfaces.push({
-      id: "mutation:POST /api/auth/v1/logout",
-      kinds: ["mutation"],
-      evidence: ["server/auth.ts"],
-    });
     for (const state of DECLARED_STATES) {
       surfaces.push({ id: state.id, kinds: [state.kind], evidence: [`screens/${state.screen}`] });
     }
@@ -644,7 +569,6 @@ export const beadsUiAdapter: AppAdapter<BeadsCtx> = {
     for (const fault of [
       "feed-drop",
       "server-restart",
-      "session-expiry",
       "slow-backend",
       "failing-backend",
       "serialised-backend",

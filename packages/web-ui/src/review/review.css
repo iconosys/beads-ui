@@ -13,6 +13,27 @@
   min-width: 0;
 }
 
+.bu-review-detail {
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 601px) {
+  .bu-review-detail {
+    position: sticky;
+    inset-block-start: 3.5rem;
+    max-block-size: calc(100dvh - 4rem);
+    overflow: auto;
+  }
+}
+
+.bu-review-list,
+.bu-review-detail > article {
+  padding: 0.75rem;
+  background: var(--bu-surface-card);
+  border: 1px solid var(--bu-border);
+  border-radius: var(--bu-radius);
+}
+
 .bu-review-filters {
   display: flex;
   flex-wrap: wrap;
@@ -43,7 +64,10 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
-  border-bottom: 1px solid var(--bu-border);
+  margin-block: 0.25rem;
+  padding-inline: 0.25rem;
+  border: 1px solid var(--bu-border);
+  border-radius: var(--bu-radius);
 }
 
 .bu-review-row[aria-current="true"] {
@@ -52,6 +76,8 @@
 
 .bu-review-open {
   flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.25rem;
   min-height: var(--bu-target);
   text-align: left;
   border: 0;
@@ -60,6 +86,71 @@
   font: inherit;
   cursor: pointer;
   overflow-wrap: anywhere;
+}
+
+.bu-review-recommendation {
+  display: block;
+  margin-block-start: 0.2rem;
+  color: var(--bu-control);
+  font-size: 0.85rem;
+}
+
+.bu-review-tag {
+  display: inline-block;
+  margin-inline-start: 0.35rem;
+  padding-inline: 0.3rem;
+  border-radius: var(--bu-radius);
+  background: var(--bu-surface-header);
+  color: var(--bu-text-dim);
+  font-size: 0.8rem;
+}
+
+.bu-review-move,
+.bu-review-pages,
+.bu-review-answer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.bu-review-pages,
+.bu-review-answer-actions {
+  flex-wrap: wrap;
+}
+
+.bu-review-pages {
+  justify-content: space-between;
+  margin-block: 0.5rem;
+}
+
+.bu-review-move button {
+  min-width: var(--bu-target);
+  padding-inline: 0.25rem;
+}
+
+.bu-review-context {
+  margin-block: 0.75rem;
+  border-block: 1px solid var(--bu-border);
+  padding-block: 0.5rem;
+}
+
+.bu-review-context summary {
+  min-height: var(--bu-target);
+  cursor: pointer;
+}
+
+.bu-review-issue-fields {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+}
+
+.bu-review-issue-fields dd {
+  margin: 0;
+}
+
+.bu-review-feedback-hint {
+  font-size: 0.85rem;
 }
 
 .bu-review-open:focus-visible,

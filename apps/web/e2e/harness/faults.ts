@@ -1,6 +1,7 @@
 import type { FaultInjector, Page, RunningApp } from "@sergeiwallace/frontend-test-harness";
 import { failingBd, type LockedBd, lockedBd, slowBd } from "../../test/store.ts";
-import { type BeadsCtx, hostCommand, restartWith, sessionLabels, stopServer } from "./adapter.ts";
+import { budget } from "../budget.ts";
+import { type BeadsCtx, restartWith, stopServer } from "./adapter.ts";
 
 const beads = (app: RunningApp) => app as RunningApp<BeadsCtx>;
 
@@ -33,7 +34,7 @@ export const beadsUiFaults: readonly FaultInjector[] = [
       await page.context().setOffline(true);
       await page.waitForTimeout(2_000);
       await page.context().setOffline(false);
-      if (!(await staleBanner(page, 30_000))) {
+      if (!(await staleBanner(page, budget(30_000)))) {
         await page.unroute("**/api/events", abort);
         throw new Error(
           "fault not injected: the stale banner never appeared after the feed dropped",
@@ -49,15 +50,6 @@ export const beadsUiFaults: readonly FaultInjector[] = [
     async inject(app) {
       const start = await stopServer(beads(app));
       return start;
-    },
-  },
-  {
-    id: "session-expiry",
-    async inject(app) {
-      for (const label of sessionLabels(beads(app))) {
-        await hostCommand(beads(app), ["revoke-session", "--label", label]).catch(() => undefined);
-      }
-      return async () => undefined;
     },
   },
   {

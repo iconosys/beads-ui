@@ -60,7 +60,7 @@ describe("bd argv builders", () => {
   test("should ask bd for JSON on every write, as D-4 requires for reads and writes", () => {
     const writes = [
       moveArgv("BU-2zw", "in_progress", "open"),
-      closeArgv("BU-2zw"),
+      closeArgv("BU-2zw", "done: test"),
       reopenArgv("BU-2zw"),
       deleteArgv("BU-2zw", { cascade: false }),
       deleteArgv("BU-2zw", { cascade: true }),
@@ -94,14 +94,21 @@ describe("bd argv builders", () => {
       "--force",
       "--json",
     ]);
-    expect(closeArgv("BU-2zw")).toEqual(["bd", "close", "BU-2zw", "--json"]);
+    expect(closeArgv("BU-2zw", "done: test")).toEqual([
+      "bd",
+      "close",
+      "BU-2zw",
+      "--reason",
+      "done: test",
+      "--json",
+    ]);
     expect(reopenArgv("BU-2zw")).toEqual(["bd", "reopen", "BU-2zw", "--json"]);
   });
 
   test("should refuse an id or status that bd would read as a flag or split", () => {
     expect(() => showArgv("--all")).toThrow(RangeError);
     expect(() => deleteArgv("", { cascade: false })).toThrow(RangeError);
-    expect(() => closeArgv("BU-1 BU-2")).toThrow(RangeError);
+    expect(() => closeArgv("BU-1 BU-2", "done: test")).toThrow(RangeError);
     expect(() => moveArgv("BU-2zw", "-s", "open")).toThrow(RangeError);
   });
 });

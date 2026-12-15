@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type RunningServer, startServer } from "../server/server.ts";
-import { type HostEnv, hostConfig, hostEnv, repoName, signIn } from "./auth-env.ts";
+import { type HostEnv, hostConfig, hostEnv, repoName } from "./auth-env.ts";
 import { type FakeQueue, startFakeQueue } from "./queue-fake.ts";
 import { createStore, type TestStore } from "./store.ts";
 
@@ -11,7 +11,6 @@ let store: TestStore;
 let host: HostEnv;
 let clientDir: string;
 let server: RunningServer;
-let cookie: string;
 let queue: FakeQueue;
 let heldDir: string;
 let scenarioFile: string;
@@ -23,7 +22,7 @@ const WRITE = {
 };
 
 async function get(path: string) {
-  const response = await fetch(new URL(path, server.url), { headers: { cookie } });
+  const response = await fetch(new URL(path, server.url));
   const type = response.headers.get("content-type") ?? "";
   return {
     status: response.status,
@@ -34,7 +33,7 @@ async function get(path: string) {
 async function post(path: string, body: unknown) {
   const response = await fetch(new URL(path, server.url), {
     method: "POST",
-    headers: { ...WRITE, cookie },
+    headers: { ...WRITE },
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await response.json() };
@@ -74,7 +73,6 @@ beforeAll(async () => {
     clientDir,
     configEnv: host.configEnv,
   });
-  cookie = await signIn(server);
 });
 
 afterAll(async () => {

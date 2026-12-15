@@ -1,5 +1,6 @@
 import type { Route } from "@playwright/test";
 import type { RunningApp } from "@sergeiwallace/frontend-test-harness";
+import { budget } from "./budget.ts";
 import { expect, test, unbudgeted } from "./fixtures.ts";
 import type { BeadsCtx } from "./harness/adapter.ts";
 import { DETAIL_READS, screens, VIEW_READS } from "./harness/screens/index.ts";
@@ -19,23 +20,15 @@ const REQUIRED = [
   "queue",
   "issue-detail",
   "held",
-  "signed-out",
-  "sign-in-link-fresh",
-  "sign-in-link-used",
-  "sign-in-link-expired",
 ];
 
 /** The request a screen's data arrives by: its API read, or for a server page the page itself. */
 const HELD: Readonly<Record<string, string>> = {
   ...VIEW_READS,
   ...DETAIL_READS,
-  "signed-out": "**/",
-  "sign-in-link-fresh": "**/api/auth/v1/exchange*",
-  "sign-in-link-used": "**/api/auth/v1/exchange*",
-  "sign-in-link-expired": "**/api/auth/v1/exchange*",
 };
 
-test("should hold one screen for each of the eight views, issue detail, the held item, the signed-out page and the sign-in link states", () => {
+test("should hold one screen for each of the eight views, issue detail and the held item", () => {
   const ids = screens.all().map((screen) => screen.id);
   expect(ids).toEqual(expect.arrayContaining(REQUIRED));
 });
@@ -45,7 +38,7 @@ for (const id of REQUIRED) {
     fth,
     page,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(budget(180_000));
     const screen = screens.get(id);
     const app = (await unbudgeted(() => fth.boot())) as RunningApp<BeadsCtx>;
     const seed = await unbudgeted(() => fth.seed("typical"));
@@ -62,7 +55,6 @@ for (const id of REQUIRED) {
       if (screen.open !== undefined) {
         await screen.open(page, { app, seed, signIn: () => fth.signIn(page) });
       } else {
-        await fth.signIn(page);
         await page.goto(new URL(screen.route(undefined).replace(/^\//, ""), app.url).toString());
       }
     })();
@@ -100,14 +92,14 @@ test("should run the tier's probes at the screen a spec reaches without go(), an
           (capture) => capture.screen === "board" && capture.path !== undefined,
         ),
       {
-        timeout: 30_000,
+        timeout: budget(30_000),
       },
     )
     .toBe(true);
   await page.goto(new URL("api/health", app.url).toString());
   await expect
     .poll(() => fth.record.unmatched.some((url) => url.endsWith("/api/health")), {
-      timeout: 10_000,
+      timeout: budget(10_000),
     })
     .toBe(true);
 });

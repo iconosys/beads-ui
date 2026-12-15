@@ -37,7 +37,8 @@ store (`bd list` works there). Start the session in that repository.
 The full guide, with keys, configuration and the host refresher, is
 [docs/procedures/mod-install.md](../../docs/procedures/mod-install.md). Three walk-throughs of real
 tasks, from unblocking a task to planning a sprint, are in
-[docs/worked-uses.md](../../docs/worked-uses.md).
+[docs/worked-uses.md](../../docs/worked-uses.md). A short recording of the band and the pane at
+work on a demo store is [docs/recording/beads-ui-terminal.webm](../../docs/recording/beads-ui-terminal.webm).
 
 ## Validation
 

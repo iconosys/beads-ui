@@ -1,3 +1,4 @@
+import { CLOSE_REASON_CLASS, DEFAULT_CLOSE_REASON_CLASSES } from "./close-reason.js";
 import { DEFAULT_ID_POLICY, type IdPolicy, parseIdPolicy } from "./mint.js";
 import type { Result } from "./model.js";
 import { windowMs } from "./snapshot.js";
@@ -35,8 +36,14 @@ import { isSurfaceSetting, SURFACE_SETTINGS, type SurfaceSetting } from "./views
 
 /** The settings the mod reads from `beads-ui.toml` (design, Configuration), at call time. */
 export interface BeadsUiConfig {
+  closeReasonClasses: readonly string[];
   idPolicy: IdPolicy;
   refreshSeconds: number;
+  /**
+   * The longest the pane waits between its own reads of the store while a live host refresher
+   * cannot serve it: the spacing doubles from `refreshSeconds` up to this.
+   */
+  backoffMaxSeconds: number;
   softWipLimit: Readonly<Record<string, number>>;
 }
 
@@ -46,8 +53,10 @@ export const CONFIG_FILE_NAME = "beads-ui.toml";
 export const MIN_REFRESH_SECONDS = 10;
 
 export const DEFAULT_CONFIG: BeadsUiConfig = {
+  closeReasonClasses: DEFAULT_CLOSE_REASON_CLASSES,
   idPolicy: DEFAULT_ID_POLICY,
   refreshSeconds: 10,
+  backoffMaxSeconds: 300,
   softWipLimit: { in_progress: 5 },
 };
 
@@ -292,6 +301,20 @@ export function resolveConfig(text: string | undefined, storePath: string): Reso
   }
   const problems: string[] = [];
   const config: BeadsUiConfig = { ...DEFAULT_CONFIG };
+  const closeReasons = parsed.value.close_reasons;
+  if (closeReasons !== undefined) {
+    const classes = isTable(closeReasons) ? closeReasons.classes : undefined;
+    if (
+      Array.isArray(classes) &&
+      classes.length > 0 &&
+      classes.every((one) => typeof one === "string" && CLOSE_REASON_CLASS.test(one)) &&
+      new Set(classes).size === classes.length
+    ) {
+      config.closeReasonClasses = classes as string[];
+    } else {
+      problems.push("close_reasons.classes must list unique lowercase class names; using defaults");
+    }
+  }
   const stores = parsed.value.stores;
   const storeTables = isTable(stores) ? Object.values(stores).filter(isTable) : [];
   const store =
@@ -321,6 +344,24 @@ export function resolveConfig(text: string | undefined, storePath: string): Reso
     } else {
       config.refreshSeconds = seconds;
     }
+  }
+  if (store?.backoff_max_seconds !== undefined) {
+    const seconds = store.backoff_max_seconds;
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1) {
+      problems.push(
+        `backoff_max_seconds must be a whole number of seconds; using ${DEFAULT_CONFIG.backoffMaxSeconds}`,
+      );
+    } else {
+      config.backoffMaxSeconds = seconds;
+    }
+  }
+  if (config.backoffMaxSeconds < config.refreshSeconds) {
+    if (store?.backoff_max_seconds !== undefined) {
+      problems.push(
+        `backoff_max_seconds ${config.backoffMaxSeconds} is below refresh_seconds; using ${config.refreshSeconds}`,
+      );
+    }
+    config.backoffMaxSeconds = config.refreshSeconds;
   }
   const views = parsed.value.views;
   const limits = isTable(views) ? views.soft_wip_limit : undefined;

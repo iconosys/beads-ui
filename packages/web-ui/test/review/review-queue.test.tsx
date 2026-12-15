@@ -7,7 +7,10 @@ import { actions, heldOf, issue, item, loaded, renderReview, status, taskOf } fr
 const sectionRows = (name: string) =>
   within(screen.getByRole("region", { name }))
     .getAllByRole("button")
-    .map((row) => row.getAttribute("data-entry"));
+    .flatMap((button) => {
+      const entry = button.getAttribute("data-entry");
+      return entry === null ? [] : [entry];
+    });
 
 beforeEach(() => installClipboardStubs());
 afterEach(cleanup);

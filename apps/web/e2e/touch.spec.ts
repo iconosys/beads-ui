@@ -16,7 +16,7 @@ test.describe("on a touch device", () => {
     await expect(page.locator("li.bu-card")).toHaveCount(ids.length);
 
     for (const id of ids) {
-      const trigger = card(page, id).getByRole("button", { name: `Move ${id} to` });
+      const trigger = card(page, id).getByRole("button", { name: `Move to, ${id}` });
       await trigger.scrollIntoViewIfNeeded();
       await expect(trigger).toBeVisible();
       const box = await trigger.boundingBox();
@@ -26,7 +26,7 @@ test.describe("on a touch device", () => {
 
     const [first] = ids as [string];
     await card(page, first)
-      .getByRole("button", { name: `Move ${first} to` })
+      .getByRole("button", { name: `Move to, ${first}` })
       .tap();
     const write = written(page, first, "status");
     await page.getByRole("menuitem", { name: "in_progress" }).tap();
@@ -49,7 +49,7 @@ test.describe("on a touch device", () => {
     await expect.poll(() => columnIds(page, "open")).toEqual([a, b, c]);
 
     await card(page, c)
-      .getByRole("button", { name: `Move ${c} to` })
+      .getByRole("button", { name: `Move to, ${c}` })
       .tap();
     const write = written(page, c, "rank");
     await page.getByRole("menuitem", { name: "Up one place" }).tap();

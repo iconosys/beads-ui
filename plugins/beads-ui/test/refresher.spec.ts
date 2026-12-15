@@ -6,6 +6,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { budget } from "../../../scripts/time-scale.mjs";
 
 const REFRESHER = resolve(import.meta.dirname, "../refresher/refresher.mjs");
 /** The build this plugin's manifest names, which the refresher records in its lease. */
@@ -29,8 +32,22 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ cwd: process.cwd(), args, ppid: process.ppid }) + "\\n");
 if (fs.existsSync("fail")) { process.stderr.write("Error: database is locked\\n"); process.exit(1); }
 if (fs.existsSync("hang")) { setInterval(() => {}, 1000); return; }
+if (args[0] === "--readonly" && args[1] === "sql") {
+  if (process.env.STUB_SQL !== "1") { process.stderr.write("Error: sql refused\\n"); process.exit(1); }
+  const names = [...args[2].matchAll(/@@\`([A-Za-z0-9_-]+)_head\`/g)].map((match) => match[1]);
+  const at = (name, file, fallback) => {
+    const path = require("node:path").join(process.env.STUB_ROOT, name, file);
+    return fs.existsSync(path) ? fs.readFileSync(path, "utf8").trim() : fallback;
+  };
+  const row = {};
+  names.forEach((name, i) => { row["h" + i] = at(name, "head", "head-1"); row["w" + i] = at(name, "working", "working-1"); });
+  process.stdout.write(JSON.stringify([row]) + "\\n");
+  process.exit(0);
+}
 const issues = JSON.parse(fs.readFileSync("issues.json", "utf8"));
 if (args[0] === "vc") {
+  if (fs.existsSync("slow-head")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(fs.readFileSync("slow-head", "utf8")));
+  if (fs.existsSync("no-head")) { process.stderr.write("Error: no dolt head\\n"); process.exit(1); }
   const commit = fs.existsSync("head") ? fs.readFileSync("head", "utf8").trim() : "head-1";
   process.stdout.write(JSON.stringify({ branch: "main", commit, schema_version: 1 }) + "\\n");
   process.exit(0);
@@ -133,7 +150,12 @@ function host(stores: Record<string, Issue[]>, unsynced: string[] = []) {
   );
   const log = join(root, "bd.log");
   writeFileSync(log, "");
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, STUB_LOG: log };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+    STUB_LOG: log,
+    STUB_ROOT: root,
+  };
   return { root, home, state, log, env };
 }
 
@@ -176,7 +198,7 @@ const alive = (pid: number) => {
 };
 
 async function until<T>(read: () => T | undefined, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms;
+  const end = Date.now() + budget(ms);
   for (;;) {
     const value = read();
     if (value !== undefined) return value;
@@ -216,7 +238,35 @@ const STORES: Record<string, Issue[]> = {
   BU: [{ status: "blocked", assignee: "ops-vm-3" }, { status: "open" }],
 };
 
-describe("the host refresher", { timeout: 30_000 }, () => {
+describe("the host refresher", { timeout: budget(30_000) }, () => {
+  it.runIf(existsSync("/proc/self/cwd"))(
+    "should run from its state directory, not the directory of the session that started it",
+    () => {
+      const h = host(STORES);
+      const caller = mkdtempSync(join(tmpdir(), "refresher-caller-"));
+      const ran = spawnSync(
+        process.execPath,
+        [
+          REFRESHER,
+          "start",
+          "--state-dir",
+          h.state,
+          "--home",
+          h.home,
+          "--token",
+          "token-cwdcwdcw",
+          ...FAST,
+        ],
+        { cwd: caller, env: h.env, encoding: "utf8" },
+      );
+      expect(ran.status, ran.stderr).toBe(0);
+      const { pid } = JSON.parse(ran.stdout) as { pid: number };
+      started.push(pid);
+
+      expect(readlinkSync(`/proc/${pid}/cwd`)).toBe(realpathSync(h.state));
+    },
+  );
+
   it("should start detached in its own process group and write every store's counts by owner with a heartbeat", async () => {
     const h = host(STORES);
     register(h, "ops-vm-3");
@@ -471,7 +521,9 @@ describe("the host refresher", { timeout: 30_000 }, () => {
     launch(h, "token-counting");
     const written = await until(() => snapshot(h));
 
-    const first = calls(h).slice(0, 15);
+    const first = calls(h)
+      .filter((call) => call.args[0] === "count")
+      .slice(0, 15);
     expect(first).toHaveLength(15);
     expect(new Set(first.map((call) => call.cwd)).size).toBe(3);
     expect(first.every((call) => call.args.includes("--by-assignee"))).toBe(true);
@@ -562,7 +614,8 @@ describe("the host refresher", { timeout: 30_000 }, () => {
     await until(() => snapshot(h));
     await new Promise((done) => setTimeout(done, 1_500));
 
-    expect(calls(h)).toHaveLength(8);
+    expect(calls(h).filter((call) => call.args[0] === "count")).toHaveLength(8);
+    expect(calls(h).filter((call) => call.args[0] === "vc")).toHaveLength(2);
   });
 
   it("should mark the snapshot stopped and release the lease when no session has registered for a while", async () => {
@@ -587,6 +640,250 @@ describe("the host refresher", { timeout: 30_000 }, () => {
 
     expect(snapshot(h).stoppedAt).toEqual(expect.any(Number));
     expect(existsSync(join(h.state, "lease.json"))).toBe(false);
+  });
+
+  describe("counts gated on the store's head", () => {
+    const KEEP_RUNNING = [...FAST.slice(0, 6), "--idle-ms", "60000"];
+    const of = (h: Host, store: string, verb: string) =>
+      calls(h).filter((call) => call.cwd === join(h.root, store) && call.args[0] === verb);
+    const storeOf = (h: Host, store: string) =>
+      snapshot(h)?.stores?.find((one: { path: string }) => one.path === join(h.root, store));
+
+    it("should run only the head read on a beat over a store whose head has not moved, one head read shared with its board", async () => {
+      const h = host(STORES);
+      register(h, "ops-vm-3", { boards: [{ name: "OPS", path: join(h.root, "OPS") }] });
+
+      const pid = launch(h, "token-gated001", KEEP_RUNNING);
+      const first = await until(() => storeOf(h, "BU"));
+      await until(() => (of(h, "BU", "vc").length >= 4 ? true : undefined));
+      const later = await until(() => {
+        const store = storeOf(h, "BU");
+        return store !== undefined && store.readAt > first.readAt ? store : undefined;
+      });
+      process.kill(pid, "SIGTERM");
+      await until(() => (alive(pid) ? undefined : true));
+
+      expect(of(h, "BU", "count")).toHaveLength(4);
+      expect(of(h, "OPS", "count")).toHaveLength(4);
+      expect(of(h, "OPS", "list")).toHaveLength(2);
+      expect(Math.abs(of(h, "OPS", "vc").length - of(h, "BU", "vc").length)).toBeLessThanOrEqual(1);
+      expect(later.statuses).toEqual(first.statuses);
+      expect(later.done).toEqual(first.done);
+    });
+
+    it("should count a store again once its head moves, and only that store", async () => {
+      const h = host(STORES);
+      register(h, "ops-vm-3");
+      launch(h, "token-gated002", KEEP_RUNNING);
+      await until(() => storeOf(h, "OPS"));
+      await until(() => (of(h, "OPS", "vc").length >= 3 ? true : undefined));
+
+      writeFileSync(
+        join(h.root, "OPS", "issues.json"),
+        JSON.stringify([...(STORES.OPS ?? []), { status: "open", assignee: "ops-vm-3" }]),
+      );
+      writeFileSync(join(h.root, "OPS", "head"), "head-2");
+      const moved = await until(() => {
+        const store = storeOf(h, "OPS");
+        return store?.statuses?.open?.["ops-vm-3"] === 2 ? store : undefined;
+      });
+
+      expect(moved.ok).toBe(true);
+      expect(of(h, "OPS", "count")).toHaveLength(8);
+      expect(of(h, "BU", "count")).toHaveLength(4);
+    });
+
+    it("should count a store's done windows again on their cadence while its head has not moved, so a closed issue ages out", async () => {
+      const h = host({
+        OPS: [
+          { status: "open", assignee: "ops-vm-3" },
+          { status: "closed", assignee: "ops-vm-3", closedAt: Date.now() - 24 * HOUR + 5_000 },
+        ],
+      });
+      register(h, "ops-vm-3");
+
+      launch(h, "token-gated003", [...KEEP_RUNNING, "--done-ms", "1000"]);
+      const first = await until(() => storeOf(h, "OPS"));
+      expect(first.done).toEqual({ "24h": { "ops-vm-3": 1 } });
+      const aged = await until(() => {
+        const store = storeOf(h, "OPS");
+        return store?.done?.["24h"]?.["ops-vm-3"] === undefined ? store : undefined;
+      });
+
+      expect(aged).toMatchObject({ ok: true, statuses: { open: { "ops-vm-3": 1 } } });
+      const counts = of(h, "OPS", "count");
+      const statusReads = counts.filter((call) => !call.args.includes("--status=closed"));
+      expect(statusReads).toHaveLength(3);
+      expect(counts.length).toBeGreaterThan(statusReads.length + 1);
+    });
+
+    it("should keep the done windows counted at the head while their cadence has not passed", async () => {
+      const h = host(STORES);
+      register(h, "ops-vm-3");
+
+      const pid = launch(h, "token-gated004", KEEP_RUNNING);
+      await until(() => (of(h, "OPS", "vc").length >= 4 ? true : undefined));
+      process.kill(pid, "SIGTERM");
+      await until(() => (alive(pid) ? undefined : true));
+
+      expect(
+        of(h, "OPS", "count").filter((call) => call.args.includes("--status=closed")),
+      ).toHaveLength(1);
+    });
+
+    it("should count a store on every beat, as before, while its head cannot be read", async () => {
+      const h = host(STORES);
+      writeFileSync(join(h.root, "BU", "no-head"), "");
+      register(h, "ops-vm-3");
+
+      launch(h, "token-gated005", KEEP_RUNNING);
+      await until(() => (of(h, "BU", "count").length >= 12 ? true : undefined));
+
+      expect(storeOf(h, "BU")).toMatchObject({
+        ok: true,
+        statuses: { blocked: { "ops-vm-3": 1 } },
+      });
+      expect(of(h, "OPS", "count")).toHaveLength(4);
+    });
+
+    it("should name a store whose head and counts cannot be read as it did before the head was read", async () => {
+      const h = host(STORES);
+      writeFileSync(join(h.root, "BU", "fail"), "");
+      register(h, "ops-vm-3");
+
+      launch(h, "token-gated006", KEEP_RUNNING);
+      await until(() => (of(h, "BU", "count").length >= 8 ? true : undefined));
+
+      expect(storeOf(h, "BU")).toMatchObject({
+        ok: false,
+        error: "exit 1, Error: database is locked",
+      });
+    });
+  });
+
+  describe("the shared change-key file (ADR 0016)", () => {
+    const KEEP_RUNNING = [...FAST.slice(0, 6), "--idle-ms", "60000"];
+    const changeKeys = (h: Host) => join(h.home, ".beads/shared-server/change-keys.json");
+    const keysOf = (heads: Record<string, string>, at: number, freshMs?: number) =>
+      JSON.stringify({
+        schema: 1,
+        ...(freshMs === undefined ? {} : { fresh_ms: freshMs }),
+        stores: Object.fromEntries(
+          Object.entries(heads).map(([name, head]) => [name, { head, working: "w-1", at }]),
+        ),
+      });
+    const verb = (h: Host, name: string) =>
+      calls(h).filter((call) => call.args[0] === name || call.args[1] === name);
+    const storeOf = (h: Host, store: string) =>
+      snapshot(h)?.stores?.find((one: { path: string }) => one.path === join(h.root, store));
+    const beats = async (h: Host, n: number) => {
+      let seen = snapshot(h)?.beatAt ?? 0;
+      for (let i = 0; i < n; i++) {
+        const after = seen;
+        seen = await until(() => {
+          const at = snapshot(h)?.beatAt;
+          return at !== undefined && at > after ? at : undefined;
+        });
+      }
+    };
+
+    it("should read no store's head while the shared file holds a fresh key for it, and count a store again once its key moves", async () => {
+      const h = host(STORES);
+      register(h, "ops-vm-3");
+      writeFileSync(changeKeys(h), keysOf({ OPS: "head-1", BU: "head-1" }, Date.now(), 600_000));
+
+      launch(h, "token-shared01", KEEP_RUNNING);
+      await until(() => storeOf(h, "OPS"));
+      await beats(h, 3);
+      const counted = verb(h, "count").length;
+
+      expect(verb(h, "vc")).toEqual([]);
+      expect(verb(h, "sql")).toEqual([]);
+
+      writeFileSync(
+        join(h.root, "OPS", "issues.json"),
+        JSON.stringify([...(STORES.OPS ?? []), { status: "open", assignee: "ops-vm-3" }]),
+      );
+      writeFileSync(changeKeys(h), keysOf({ OPS: "head-2", BU: "head-1" }, Date.now(), 600_000));
+      const moved = await until(() => {
+        const store = storeOf(h, "OPS");
+        return store?.statuses?.open?.["ops-vm-3"] === 2 ? store : undefined;
+      });
+
+      expect(moved.ok).toBe(true);
+      expect(verb(h, "count").length).toBeGreaterThan(counted);
+      expect(verb(h, "vc")).toEqual([]);
+    });
+
+    it("should read every store's key in one bd sql when the shared file holds none fresh, and write what it read", async () => {
+      const h = host(STORES);
+      h.env.STUB_SQL = "1";
+      register(h, "ops-vm-3");
+      writeFileSync(changeKeys(h), keysOf({ OPS: "head-0" }, Date.now() - HOUR, 10_000));
+
+      launch(h, "token-shared02", KEEP_RUNNING);
+      await until(() => storeOf(h, "BU"));
+      await beats(h, 2);
+
+      expect(verb(h, "vc")).toEqual([]);
+      const sql = verb(h, "sql");
+      expect(sql.length).toBeGreaterThanOrEqual(1);
+      expect(sql[0]?.args.slice(0, 2)).toEqual(["--readonly", "sql"]);
+      expect(sql[0]?.args[2]).toContain("@@`OPS_working`");
+      expect(sql[0]?.args[2]).toContain("@@`BU_working`");
+      const shared = readJson(changeKeys(h));
+      expect(shared.schema).toBe(1);
+      expect(shared.fresh_ms).toBe(10_000);
+      expect(shared.stores.OPS).toMatchObject({ head: "head-1", working: "working-1" });
+      expect(shared.stores.BU).toMatchObject({ head: "head-1", working: "working-1" });
+      expect(shared.stores.OPS.at).toBeGreaterThan(Date.now() - HOUR);
+    });
+
+    for (const [label, text] of [
+      ["unreadable", "{not json"],
+      ["stale", keysOf({ OPS: "head-1", BU: "head-1" }, Date.now() - HOUR, 10_000)],
+    ] as const) {
+      it(`should read each store's head with bd vc status when the shared file is ${label} and the key read fails`, async () => {
+        const h = host(STORES);
+        register(h, "ops-vm-3");
+        writeFileSync(changeKeys(h), text);
+
+        launch(h, `token-fallbk-${label.slice(0, 3)}`, KEEP_RUNNING);
+        await until(() => storeOf(h, "OPS"));
+        await beats(h, 2);
+
+        const heads = verb(h, "vc");
+        expect(heads.filter((call) => call.cwd === join(h.root, "OPS")).length).toBeGreaterThan(1);
+        expect(heads.filter((call) => call.cwd === join(h.root, "BU")).length).toBeGreaterThan(1);
+        expect(storeOf(h, "OPS").ok).toBe(true);
+        expect(readFileSync(changeKeys(h), "utf8")).toBe(text);
+      });
+    }
+
+    it("should read a store's head directly on a wake marker even while the shared file holds a fresh key", async () => {
+      const h = host(STORES);
+      register(h, "ops-vm-3");
+      writeFileSync(changeKeys(h), keysOf({ OPS: "head-1", BU: "head-1" }, Date.now(), 600_000));
+      launch(h, "token-shared03", ["--renew-ms", "100", "--idle-ms", "60000"]);
+      await until(() => storeOf(h, "OPS"));
+
+      writeFileSync(
+        join(h.root, "OPS", "issues.json"),
+        JSON.stringify([...(STORES.OPS ?? []), { status: "open", assignee: "ops-vm-3" }]),
+      );
+      writeFileSync(join(h.root, "OPS", "head"), "head-2");
+      writeFileSync(
+        join(h.state, "wake", "_marker.json"),
+        JSON.stringify({ path: join(h.root, "OPS"), at: Date.now() }),
+      );
+      const woken = await until(() => {
+        const store = storeOf(h, "OPS");
+        return store?.statuses?.open?.["ops-vm-3"] === 2 ? store : undefined;
+      });
+
+      expect(woken.ok).toBe(true);
+      expect(verb(h, "vc").map((call) => call.cwd)).toEqual([join(h.root, "OPS")]);
+    });
   });
 
   describe("board snapshots (T-1B.4, T-1B.8)", () => {
@@ -716,7 +1013,27 @@ describe("the host refresher", { timeout: 30_000 }, () => {
       expect(entry.error).toMatch(
         /^its board snapshot would be 5\.\d MiB, past the 4 MiB a session can read; the pane reads this store itself$/,
       );
+      expect(entry.paneReads).toBe(true);
       expect(boardOf(h, "OPS")).toBeUndefined();
+    });
+
+    it("should confirm a store's board when its head read answers after the count timeout, as on a loaded server", {
+      timeout: 45_000,
+    }, async () => {
+      const h = host(STORES);
+      register(h, "ops-vm-3", { boards: [{ name: "OPS", path: join(h.root, "OPS") }] });
+      launch(h, "token-slowhd11", [...FAST.slice(0, 6), "--idle-ms", "60000"]);
+      await until(() => entryOf(h, "OPS"));
+
+      writeFileSync(join(h.root, "OPS", "slow-head"), "9000");
+      const slowFrom = Date.now();
+      const entry = await until(() => {
+        const found = entryOf(h, "OPS");
+        return found !== undefined && found.checkedAt >= slowFrom ? found : undefined;
+      }, 30_000);
+
+      expect(entry).toMatchObject({ ok: true, head: "head-1" });
+      expect(lists(h)).toHaveLength(2);
     });
 
     it("should read a store again within a few seconds of a session's wake marker, not at the next beat", async () => {
@@ -742,7 +1059,47 @@ describe("the host refresher", { timeout: 30_000 }, () => {
       const ops = snapshot(h).stores.find((store: { name: string }) => store.name === "OPS");
       expect(ops.statuses.open).toEqual({ "ops-vm-3": 2 });
       expect(existsSync(join(h.state, "wake", "_marker.json"))).toBe(false);
-      expect(calls(h).filter((call) => call.cwd === join(h.root, "BU"))).toHaveLength(4);
+      expect(
+        calls(h).filter((call) => call.cwd === join(h.root, "BU") && call.args[1] !== "sql"),
+      ).toHaveLength(5);
+    });
+
+    it("should read one database once a beat when panes read its board through several linked worktrees", async () => {
+      const h = host(MANY);
+      const trees = ["ops-vm-1", "ops-vm-2"].map((name) => {
+        const tree = join(h.root, "OPS", ".worktrees", name);
+        mkdirSync(tree, { recursive: true });
+        writeFileSync(join(tree, "issues.json"), JSON.stringify(MANY.OPS));
+        register(h, name, { boards: [{ name, path: tree, prefix: "OPS" }] });
+        return tree;
+      });
+
+      launch(h, "token-onedb001", [...FAST.slice(0, 6), "--idle-ms", "60000"]);
+      const entries = await until(() => {
+        const boards = trees.map((tree) =>
+          snapshot(h)?.boards?.find((entry: { path: string }) => entry.path === tree),
+        );
+        return boards.every((entry) => entry?.ok === true) ? boards : undefined;
+      });
+      const heads = () => calls(h).filter((call) => call.args[0] === "vc").length;
+      await until(() => (heads() >= 6 ? true : undefined));
+
+      expect(entries.map((entry) => entry.head)).toEqual(["head-1", "head-1"]);
+      for (const tree of trees) {
+        const file = join(
+          h.state,
+          "boards",
+          "token-onedb001",
+          `${tree.replace(/[^A-Za-z0-9._-]/g, "_")}.json`,
+        );
+        expect(readJson(file)?.path).toBe(tree);
+      }
+      expect(lists(h)).toHaveLength(2);
+      expect(calls(h).filter((call) => call.args[0] === "statuses")).toHaveLength(1);
+      expect(
+        calls(h).filter((call) => call.args[0] === "vc" && trees.includes(call.cwd)),
+        "the worktrees' head is the main tree's count read",
+      ).toEqual([]);
     });
 
     it("should read the main tree's counts and the worktree's board again on a wake marker from a linked worktree", async () => {
@@ -1011,7 +1368,7 @@ process.stdout.write(JSON.stringify({ ...payload, fingerprint }) + "\\n");
         current(h) !== undefined && (current(h)?.beatAt ?? 0) > 0 ? true : undefined,
       );
       await until(() =>
-        calls(h).filter((call) => call.args[0] === "count").length >= 8 ? true : undefined,
+        calls(h).filter((call) => call.args[0] === "vc").length >= 2 ? true : undefined,
       );
 
       expect(h.heldCalls()).toEqual([]);

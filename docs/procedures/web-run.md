@@ -27,7 +27,6 @@ allow_repos = ["my-repo", "my-org/my-other-repo"]   # the repositories this host
 hosts = ["127.0.0.1", "localhost"]            # Host values accepted
 origins = ["http://127.0.0.1:4810"]           # where your browser opens the app
 dispatch_identities = ["you@example.com"]     # tailnet logins that may dispatch
-browser_secret = "state:browser-secret"
 receiver_token = "state:receiver-tokens.json"
 mcp_token = "state:mcp-token"
 configured_user = "you"
@@ -50,10 +49,28 @@ its repository. When one entry names more than one repository on the host (two c
 `my-repo` with different owners, say), the server opens none of them through it and the health
 line names the entry; name the owner or the path instead.
 
+The mobile review feed adds a second check beside the allowlist, so a client's store listed by
+mistake still never reaches the feed:
+
+```toml
+[hosts]
+allow_repos = ["my-repo", "my-org/my-other-repo"]
+tenant = "personal"                              # this deployment's tenant
+other_tenant_remotes = ["github.com/client-org/*"]   # remotes that belong to other tenants
+```
+
+A pattern is a remote's host and path segments, matched from the start and case folded, with `*`
+matching any run of characters inside one segment, so `github.com/client-org/*` and
+`github.com/client-org` both cover every repository of that organisation. The feed reads no store
+whose `origin` remote matches a pattern, even when it is allowlisted, and the health line counts
+the refusals without naming the store. With `tenant` missing or malformed the feed reads no store
+at all and the health line says why. A repository with no remote matches no pattern. The Board and
+Review still read through the allowlist alone.
+
 A `state:` value names a file in the server's state directory,
 `$XDG_STATE_HOME/beads-ui/web/` (or `~/.local/state/beads-ui/web/`). The first start generates
-the browser secret, the MCP token and an empty receiver token map there, each mode 0600; nothing
-is written into a repository.
+the host admin secret in `.admin-key`, the MCP token and an empty receiver token map there, each
+mode 0600.
 
 The dispatch signing key is generated too. When the `state:` file `signing_key` names does not
 exist at server start, the server writes a new Ed25519 PKCS #8 PEM there, created with mode
@@ -87,50 +104,37 @@ such as `beads-ui web: my-repo, my-org/my-other-repo at http://127.0.0.1:4810/`.
 name from any directory, link it once from the checkout with `npm link --workspace apps/web`, then
 run `beads-ui-web`.
 
-Then sign in. On the same host, while the server runs:
-
-```sh
-beads-ui-web login-link
-```
-
-It prints a link; open it in your browser for the Board. The link works once, for five minutes,
-and the server trades it for a session cookie (HttpOnly, SameSite=Strict), so the browser's
-address bar and storage never hold a token. A session ends 12 hours after sign-in, or after 2
-hours with no request; Sign out in the app bar ends it at once. Run `login-link` with
-`--port <n>` for a server on another port, and with `--origin <url>` when your browser reaches the
-server at another address than the first `[auth] origins` entry (through a port forward, say).
-
-Browser sessions survive a restart on the same port. The server atomically replaces
-`browser-sessions.json` (mode `0600`) in its state directory. The file keys sessions by the
-SHA-256 hash of each cookie ID and records activity at most once a minute per session, so after a
-restart up to a minute of recent activity can be missing. If the file is unreadable or corrupt,
-the server logs a warning and starts with no browser sessions.
+Open the address it prints in your browser to reach the Board.
 
 | Flag | What it does |
 |---|---|
 | `--port <n>` | Serves on port `n`; `0` picks a free port. The default is 4810, or `[web] port` |
-| `--open` | Signs this host's browser in and opens the Board |
+| `--open` | Opens the Board in this host's browser |
 | `--help` | Prints the usage |
 
-The host's own commands, each run on the server's host as its user:
+Run the receiver token command on the server's host as its user:
 
 | Command | What it does |
 |---|---|
-| `beads-ui-web login-link [--port <n>] [--origin <url>]` | Prints a one-time sign-in link |
-| `beads-ui-web sessions [--port <n>]` | Lists the browser sessions: id, sign-in time, last request, tailnet identity |
-| `beads-ui-web revoke-session <id> [--port <n>]` | Ends that one session |
-| `beads-ui-web rotate-secret` | Replaces the browser secret, which ends every session |
 | `beads-ui-web issue-receiver-token <host>` | Issues `<host>`'s receiver token, printed once; it replaces any earlier one |
 
 The first run, and the first run after a change to the client's sources, builds the client
 before it serves. Measured on a 16-core host at a load average near 50 (2026-11-09): with a
 current build the Board showed its cards 5.0 seconds after the command started; with a rebuild,
-9.8 seconds. The end-to-end suite holds the Board to 10 seconds (`apps/web/e2e/run.spec.ts`).
+9.8 seconds. The end-to-end suite holds the Board to 10 seconds times the test time scale
+(`apps/web/e2e/run.spec.ts`; [Test it](#test-it)).
 
-The server binds `127.0.0.1` unless `[web] host` names another address. It refuses to start,
-naming the key, when any `[auth]` key is missing, empty or malformed, or a credential file is
-unreadable or not mode 0600, on loopback too. To reach it from another machine, forward the port
-over SSH or your own tunnel. Ctrl+C stops it.
+The build runs as its own Node process, and the server waits for it to exit. The build takes
+close to 1 GiB while it runs, and that memory goes back to the host when it ends. When the server
+ran the build itself, it kept about 1.1 GiB after the build, and the host moved most of it to
+swap. `node scripts/measure-web-start-memory.mjs` starts the server in a capped systemd user scope
+with a stale client, loads the Board once and prints the scope's memory figures. It fails when
+the server holds 400 MiB or more.
+
+The server defaults to `127.0.0.1` and refuses a non-loopback `[web] host` setting. It also
+refuses to start if required `[auth]` values are missing or invalid, or a credential file is
+unreadable or has permissions other than 0600. For remote access, use
+[tailnet-only Tailscale Serve](web-access.md). Ctrl+C stops the server.
 
 A store whose repository is not on `[hosts] allow_repos` stays closed: the server runs no `bd`
 command against it, and the health line counts it without naming it. When no store is open, or
@@ -141,83 +145,110 @@ without a restart.
 
 ## Run it as a service
 
-To keep the server running, supervised, and have it start again after the host reboots, install
-it as a systemd user service from the directory you would start it in:
+Deploy the app's `webapp.toml` with the host's tailnet-app-kit binding. The kit generates
+the `beads.service` user unit and its health timer, configures the `/beads` Serve route,
+and updates the portal registry. The binding supplies the port and the path to the checkout's
+installed executable. Enable linger for the user so the service starts at boot. Read the service
+log with `journalctl --user -u beads.service`.
+
+For an existing install, retire the legacy service and its update timer during the cutover.
+The previous service must release the bound port before the kit-managed service starts.
+The `install-service` command now exits with a message pointing to the binding.
+
+From the checkout root, use the kit's Vitest reporter for the repository conformance receipt.
+Set `binding` to the host's binding file and `machine` to its binding name.
 
 ```sh
-beads-ui-web install-service [--port <n>]
+tailnet-app-kit check --repo --dir apps/web --binding "$binding" --machine "$machine" \
+  --test-command 'npm test -- --reporter=default --reporter=@tailnet-app-kit/core/vitest-reporter'
 ```
 
-It fills the unit template (`apps/web/service/beads-ui-web.service.in`) from this host, writes
-`$XDG_CONFIG_HOME/systemd/user/beads-ui-web.service` (or `~/.config/systemd/user/...`), runs
-`systemctl --user daemon-reload`, and prints the unit it wrote and the one command that starts it:
-
-```sh
-systemctl --user enable --now beads-ui-web.service
-```
-
-The unit runs this checkout's `bin/beads-ui-web.mjs` with this Node, in the current directory, on
-`--port`, else `[web] port`, else 4810, with a `PATH` holding the directory of the `bd` it found,
-and with `XDG_CONFIG_HOME` and `XDG_STATE_HOME` when they are set. systemd restarts it 5 seconds
-after it fails. Running `install-service` again rewrites the same file and reloads, so there is
-only ever one unit; it says `wrote`, `rewrote` or `kept`. After a rewrite, restart it with
-`systemctl --user restart beads-ui-web.service`. It refuses, writing nothing, when `bd` is not on
-`PATH` or the port is not a whole number from 1 to 65535.
-
-A user service starts at boot only when the user has lingering on; `install-service` says so when
-it is off. `loginctl enable-linger <user>` turns it on. Follow the server with
-`journalctl --user -u beads-ui-web.service`.
-
-To install and start it in one step, add `--enable`:
-
-```sh
-beads-ui-web install-service --enable [--port <n>]
-```
-
-After writing the unit and reloading, it runs `systemctl --user enable --now beads-ui-web.service`,
-and when the service was already running it also runs `systemctl --user restart
-beads-ui-web.service`, so a re-run picks up the new unit and code. It then polls
-`http://127.0.0.1:<port>/healthz` (the probe that needs no credential; `/api/health` takes a
-browser session) until it answers 200, and prints the unit path and the answer. When the probe has
-not answered 200 within `[web] service_probe_timeout_seconds` (60 unless set), polling every
-`[web] service_probe_interval_seconds` (1 unless set), it exits 1 and prints the last probe error
-and the `journalctl` command; the unit stays enabled, so a fix and a restart recover it. Both
-settings are read when the command runs.
-
-A server started by hand with `systemd-run --user --unit beads-ui-web` is a transient unit of the
-same name, and it shadows the installed unit. `install-service --enable` checks
-`systemctl --user show -p Transient` first and, when it reads `yes`, refuses before writing or
-enabling anything; it prints `systemctl --user stop beads-ui-web.service` and the command to run
-again. Without `--enable` it writes the unit as before and prints the same warning.
+A served checkout must keep its dependencies in step with `package-lock.json`. At start the server
+compares the lockfile with npm's record of the install (the hidden lockfile npm writes inside the
+install folder), and
+refuses, naming the packages that differ and `npm ci`, before it builds the client: a merge that
+adds a dependency used to reach the build, which could not load it, and systemd restarted that
+failure every 5 seconds until someone ran `npm ci`. Optional packages are not compared, since npm
+skips the ones built for another platform. The `post-merge` hook keeps that from happening on a
+fast-forward: when a merge changed `package-lock.json` in a checkout that already has
+`node_modules`, it runs `npm ci` at the lowest CPU and IO priority, and the next restart comes up.
+A checkout with no `node_modules` is only told to run `npm ci`. `bash .githooks/install.sh`
+installs the hook along with the others.
 
 To reach the server from another machine, see [Reach the web app from another machine](web-access.md).
 
+### Redeploy when main advances
+
+Use `beads-ui-web update [--port <n>]` from the main checkout to validate and advance it. The checkout must be clean and on `main`. The updater fetches `origin main`,
+then proceeds only if local main can fast-forward. It installs the candidate's dependencies in a
+temporary detached worktree and starts the candidate there with isolated web state and a free
+loopback port. The candidate must build its client and answer `/healthz` with HTTP 200 and its
+revision before the updater advances main or restarts the service.
+
+After the fast-forward, the updater runs `npm ci` in main if the lockfile changed, restarts the
+web service, waits for `/healthz`, and runs the checks from `beads-ui-web doctor`. Use
+`beads-ui-web doctor [--port <n>]` from the main checkout to verify the active systemd unit,
+loopback listener, served revision, tailnet-only Tailscale Serve mount at `/beads`, and Funnel
+status. Doctor returns a nonzero status if any check fails, including when Tailscale is unavailable.
+The listener check waits for the health probe first, and says `no listener on port <n>` when
+nothing listens there. On a host reached without Tailscale, set `[web] tailscale_serve = false` in
+your own file: doctor then reports the Serve check as `SKIP`, and also the Funnel check when no
+`tailscale` binary is installed. With a binary present it still fails a public Funnel. A `SKIP`
+does not fail doctor or the update. Both commands default to `[web] port` or 4810 when called by
+hand.
+
+Update records the old revision, new revision, result, and UTC time in `update.log` in the web
+state directory. If a dependency install or restart fails after main advances, repair the
+reported failure and restart the service.
+
 ## Live updates
 
-While at least one page has its event stream open, the server polls every open store's Dolt
+While a page has an event stream or recently polled for state, the server polls every open store's Dolt
 head, every `refresh_seconds` (read before each poll), and reads again only the stores whose head
 moved; then it pushes one `change` event naming them
 on `/api/events`, and the open page reads its view again. Stores on one Dolt sql-server answer in
 one query (`bd sql "SELECT @@<db>_head, ..."`), so a host whose stores share a server costs one
 `bd` process per poll; an embedded store answers alone, with `bd vc status`. A store's board read
-is kept until its head moves, and any write through the server drops every kept read. With no
-stream open the server runs no `bd` for the feed and keeps no read.
+is kept until its head moves, and any write through the server drops every kept read. The server clears its feed cache when the last stream closes and fallback polling has stopped.
 
 When the heads cannot be read, the server keeps what it last read, pushes a `stale` event with the
-time it first failed, and tries again after twice the interval, then four times, up to a minute
-(or the interval, when that is longer); the page says `Live updates stale since <time>; retrying`
-until a poll reads every head.
+time it first failed, and retries after 1, 2, 4 seconds and so on up to
+`max_backoff_seconds`. The page marks the data stale until the feed recovers.
 
 All the app's tabs in one browser share one event stream: the tab holding a Web Lock opens it and
 passes each event to the others over a BroadcastChannel. When that tab closes, the browser grants
 the lock to another open tab, which opens the stream at once. A browser without either API gives
-each tab its own stream. The page also re-reads on focus and every `refresh_seconds`, as a
-fallback while its stream is down.
+each tab its own stream. While the stream is down, its tab reads `/api/state` at the declaration's
+`poll_interval_seconds`. A new state version refreshes the visible data. A successful stream
+reconnect stops the fallback. The page also refreshes on focus and when you press Refresh.
 
 ## Use it
 
+- The sidebar on the left holds Projects, the store picker and the views, in two groups: Project
+  views (Board, Backlog, Sprints, Roadmap, Analytics) and Work coordination (Review, Queue,
+  Sessions).
+  Its toggle at the left of the top bar, or Ctrl+B (Cmd+B on a Mac) outside a text field,
+  collapses it to a rail of icons, each named in a tooltip, and expands it again; the browser
+  remembers the choice for the app's path. Under 1024 px wide or on a touch screen, the sidebar is
+  a panel the toggle opens over the page, and choosing a view closes it.
+- The top bar stays one row at every width and zoom level. It holds the sidebar toggle, Search,
+  the live-updates notice, Refresh, the time of the last read and the Account menu. Refresh and
+  the time move into the More menu when they do not fit; the toggle, Search and Account stay.
+- Search, Ctrl+K (Cmd+K) or typing while Search has focus opens one field over the views, the
+  stores, the palette's commands and the issues the page has loaded, each issue with its store.
+  It says which stores it searched, and says so again when nothing matches.
+- The Account menu says how access works (no sign-in; your tailnet decides who reaches the
+  server) and holds Appearance and Help. Help opens Search, turns the single-key shortcuts on or
+  off and links to this guide.
+- Projects lists what this deployment can show: an All stores entry and each open store with
+  links to its views, each link carrying the store in its URL; the Review entry and each held
+  item with its store, host and session; and each session, with work queue liveness or as a Beads
+  assignee with liveness unavailable. A held item the detail page cannot open links to Review.
+  Each source (Beads stores, held review, work queue sessions) shows whether it is ready, empty,
+  partial, unavailable, stale with the time of its last good read, or not configured, and Read
+  again reads them all again. The filter narrows stores, held items and sessions.
 - With no store chosen, the Board and the Backlog show every open store's issues, and each card
-  and row names its repository. The store picker in the app bar narrows the view to one store,
+  and row names its repository. The store picker in the sidebar narrows the view to one store,
   and the choice is in the URL (`?store=my-repo`), so a narrowed view can be shared or reloaded.
   A store that cannot be read is named in an alert with its error, and the others still show.
 - An issue is addressed by its store and its id, so the same id in two stores is two cards, and
@@ -225,6 +256,9 @@ fallback while its stream is down.
 - The Board has one column per status `bd statuses` reports, grouped by category. Drag a card to
   another column to change its status. Every card also has a Move to button with the other
   statuses, so nothing needs a drag (WCAG 2.2, 2.5.7).
+- When you move a card to Closed, choose a reason class and add an explanation. The picker
+  starts with `done: `. A card held by a work-queue session must be closed by its holder with
+  a reason.
 - To reorder, drag a card above or below another in its own column, or pick Up one place or Down
   one place in its Move to menu. The card gets a `metadata.rank` key between its new neighbours,
   and no other card is renumbered. Rank is on by default in the web app; set
@@ -326,6 +360,20 @@ entry that opened the store (`name`, `owner/name` and a path all give `name`), u
 `[queue] repo` says otherwise. The queue answers on loopback with no authentication, so point
 `url` at a queue on this machine.
 
+## Hosted sessions
+
+Below the Sessions table, a Hosted sessions panel shows the AI sessions that run on a hosted
+provider and report their own status. The server runs `[hosted_status] command` with
+`snapshot --json` (default `["hosted-status"]`) and reads its `hosted-status-snapshot/1` output.
+Each row shows the session, its surface, whether it is reporting (`fresh`, `stale`, `missing`,
+`overdue`, `paused`, `unavailable` or `suspended`), the report's age, the last reported work,
+the current activity, the blocker classes and the next check. Every value is the session's own
+report, rendered as plain text. A task shows only when the snapshot says its controller verified
+the assignment, and it stays informational: the tracker's state is authoritative. When the
+command is missing, fails, times out or prints no snapshot, the panel says hosted status is
+unavailable and why, and the rest of the view works as before. The server only reads the
+snapshot; it never prompts or writes to a hosted session.
+
 ## Configuration
 
 The server reads `beads-ui.toml` on every request: the repository's own file first, else
@@ -335,18 +383,27 @@ once, at start. `[auth]`, `[hosts]` and `[queue]` come from the user's file alon
 a positive number up to 2147483.647, the longest delay a Node timer holds; a value outside that
 range is named on stderr and the default is used.
 
+The default close reason classes are `done`, `superseded`, `duplicate`, `stale` and `rejected`.
+Replace them with `[close_reasons] classes` in the same file. If your installation runs a Beads
+close guard, choose classes that it accepts.
+
 ```toml
 [web]
 port = 4810            # --port overrides it
-host = "127.0.0.1"     # beyond loopback only with a valid [auth] table
+host = "127.0.0.1"     # loopback only
 base_path = "/beads"   # the path the app is mounted under, such as behind app-portal; "/" unset
 bd_queue_wait_seconds = 60  # how long a bd call waits for its store's earlier calls; read at each call
-service_probe_timeout_seconds = 60   # how long install-service --enable waits for /healthz; read when it runs
+bd_call_timeout_seconds = 10  # how long one bd call may run before it answers a timeout; read at each call
+service_probe_timeout_seconds = 60   # how long update waits for /healthz
 service_probe_interval_seconds = 1   # the wait between its probes; read when it runs
+tailscale_serve = true # in your own file only; false on a host doctor should not check for Serve
 
 [views]
 rank = true            # the web app's default; false keeps columns sorted
 soft_wip_limit = { in_progress = 5 }
+
+[close_reasons]
+classes = ["done", "superseded", "duplicate", "stale", "rejected"]
 
 [stores.default]
 refresh_seconds = 10   # how often the server polls the stores' heads, and the fallback re-read
@@ -363,11 +420,14 @@ receivers = ["team-*"] # the session names an owner change may pick; `*` matches
 
 [review]               # in your own file only
 command = ["held_cli.py"]   # the held store's tool, for a held item's detail
+
+[hosted_status]        # in your own file only
+command = ["hosted-status"] # run with `snapshot --json` for the Hosted sessions panel
 ```
 
-`[handoff]` and `[review]` come from your own file alone, as `[queue]` does: a repository's file
-cannot widen who receives its tasks or name a command for the server to run. Without
-`[handoff] receivers`, every live session the queue's registry holds may be picked. Without
+`[handoff]`, `[review]`, `[hosted_status]` and `[web] tailscale_serve` come from your own file
+alone, as `[queue]` does: a repository's file cannot widen who receives its tasks, name a command
+for the server to run, or turn off a doctor check. Without `[handoff] receivers`, every live session the queue's registry holds may be picked. Without
 `[review] command`, a held item's detail says held items are not read.
 
 Every response carries a Content Security Policy: scripts only from the server's own origin, so
@@ -467,23 +527,22 @@ is shown with its exit code.
 
 ## The API
 
-Every route but `/healthz` is under `/api/` and answers JSON. With `[web] base_path` set, every
+The app API, health endpoint and receipt endpoint answer JSON. With `[web] base_path` set, every
 route and page is also served under that path (`/beads/api/board`), and a request with the path
-already stripped, as `tailscale serve` sends it, is served the same. Every reply carries
-`Referrer-Policy: strict-origin-when-cross-origin` and `X-Content-Type-Options: nosniff`, and the
-shell and the API `Cache-Control: no-store`; an error body is `{ "error": { "kind", "message",
+already stripped, as `tailscale serve` sends it, is served the same. The kit adds its security
+headers, including `Cache-Control: no-store` and a same-origin framing policy. An API error body is `{ "error": { "kind", "message",
 "source", "exitCode" } }`, where `source` names what failed, such as `bd list`.
 
-Every request must carry a Host on `[auth] hosts`, and each route takes one credential, chosen by
-its path, and refuses any other route's:
+Every request must carry a Host on `[auth] hosts`. Protected routes require the credential for
+their path:
 
 | Path | Credential |
 |---|---|
 | `/api/receiver/v1/...` | `Authorization: Bearer <the receiving host's token>`; every refusal is an empty 404 |
 | `/api/mcp/v1/...` | `Authorization: Bearer <the MCP token>`; the MCP server's task reads and writes, drafts and dispatches ([mcp-app-install.md](mcp-app-install.md)) |
-| `/api/admin/v1/...` | The host's admin key, derived from the browser secret; the host commands above use it |
+| `/api/admin/v1/...` | The host's admin key, derived from the state directory's `.admin-key` file |
 | `/healthz` | None; it answers only whether the server is healthy |
-| everything else, the app's pages included | The browser session cookie |
+| everything else, the app's pages included | None; loopback or tailnet access and the Host allowlist govern browser access |
 
 A browser write (any method but GET and HEAD) also needs the `X-Beads-UI` header and
 `Sec-Fetch-Site: same-origin`; with no `Sec-Fetch-Site`, its `Origin` must equal an
@@ -492,24 +551,29 @@ in `writes.jsonl` in the state directory. A dispatch route also refuses a reques
 `Tailscale-User-Login` is not on `[auth] dispatch_identities`.
 
 An issue route names its store with `?store=<repository>`, the repository as the board names it.
-With one store open the parameter may be left out; with several, a request without it is refused
-with a 400, and a request naming a store that is not open with a 404.
+With one store open the parameter may be left out; with several, a write without it is refused
+with a 400, and a request naming a store that is not open with a 404. `GET /api/issues/:id`
+without it reads the id in every open store: one store holding it answers as if named, two or
+more answer 409 `several-stores` with their `repositories`, and none answers 404. The issue page
+does the same for a link without its store: it adds the store to the URL, offers a link to each
+store holding the id, or says no open store holds it.
 
 | Route | What it does |
 |---|---|
 | `GET /api/board[?store=]` | Every open store's statuses and issues, or one store's, each issue with its `repository`; `reads` gives each store's issue count or its error, and the call-time settings follow. Only when every store failed is the reply itself the failure |
 | `GET /api/health` | Whether the allowlist reads, which stores are open, and how many stores and rows it hid, never naming them |
-| `GET /api/events` | The browser's Server-Sent Events stream, on the session cookie: `change` (`{ "stores", "asOf" }`, the stores whose head moved) and `stale` (`{ "since", "message", "retryInMs" }`) |
-| `GET /healthz` | No credential: 200 `{"status":"ok"}` while the allowlist reads, a store is open and the change feed, while a page is open, reads every head; else 503 `{"status":"unavailable"}` |
-| `GET /api/auth/v1/exchange?code=` | Trades a one-time code for the session cookie, then redirects to the Board |
-| `POST /api/auth/v1/logout` | Ends the session on the server and clears its cookie |
+| `GET /api/events` | The browser's Server-Sent Events stream: `change` (`{ "stores", "asOf" }`, the stores whose head moved) and `stale` (`{ "since", "message", "retryInMs" }`) |
+| `GET /api/state` | Cached change-feed version and read timestamp for polling. HTTP 503 includes the stale message while a dependency is down |
+| `GET /healthz` or `GET /health` | No credential. The response includes the app, revision and status. HTTP 503 reports the degraded dependency |
 | `GET /api/issues/:id?store=` | One issue, its comments and its `repository` |
-| `POST /api/issues/:id/status?store=` | `{ "to", "shown" }`: the guarded status write; 409 on exit 13. On a leased task with `[queue] url` set, 202 with `"via": "queue"`, or the queue's 409 |
+| `POST /api/issues/:id/status?store=` | `{ "to", "shown" }`: the guarded status write; 409 on exit 13. With `"to": "closed"` it also requires `"reason"` and uses the close route. Other moves on a leased task return 202 with `"via": "queue"`, or the queue's 409 |
+| `POST /api/issues/:id/close?store=` | `{ "reason": "done: verified the fix", "shown": "in_progress" }`. The reason is required and an invalid one returns 400 with the configured classes. When supplied, `shown` is checked before the close and a mismatch returns 409. The MCP-authenticated equivalent is `POST /api/mcp/v1/issues/:id/close` |
 | `POST /api/issues/:id/priority?store=` | `{ "priority", "shown" }`: priority, guarded by the shown status |
 | `POST /api/issues/:id/rank?store=` | `{ "shown", "above", "below", "aboveStore", "belowStore" }`: a rank key between the two neighbours, each read in its own store (the card's unless named); 409 when either moved before the write; 422 names a malformed neighbour |
 | `GET /api/roadmap?store=` | The Roadmap's bars, dependency lines and undated epics and milestones |
 | `GET /api/analytics?weeks=&sprint=&store=` | The charts' data for `weeks` (1 to 52, default 12) and the named sprint, else the current one; `histories.failed` names each failed `bd history` read and `histories.skipped` counts the issues untouched since before the window; `cost` is the cost section |
 | `GET /api/sessions?store=` | The Sessions view, from the work queue or the store's assignees; `queueError` names a failed queue read |
+| `GET /api/hosted-status` | The Hosted sessions panel: `view` is `available` with `generatedAt` and `rows`, or `unavailable` with its `reason`; always 200 |
 | `GET /api/review` | The Review queue: `held` (the open, current held items the allowlist permits, each with its joined issue, or the failed read with its exit code, or why none are read), `options` (the options command's output for those items), and every open store's blocked and in-progress `tasks` |
 | `GET /api/review/body?path=` | A held item's Markdown body through the held tool's `show`; only for an item the Review queue holds |
 | `POST /api/dispatch/prompt` | `{ "repo", "task", "text" }` or `{ "item", "text" }`: a prompt to the task's owner or the item's holder; 201 with the dispatch |
@@ -523,6 +587,7 @@ with a 400, and a request naming a store that is not open with a 404.
 | `GET /api/owners?store=` | The owner picker's sessions, with their `source` and the `rule` that narrowed them; `queueError` names a failed registry read |
 | `GET /api/queue-view[?blocked=1]` | The Queue view's rows across every open store, each with its blockers, and the `order` they are in |
 | `GET /api/held/item?path=` | A held item `review` lists in an open store: its `body`, its `options` and the read errors of each |
+| `GET /api/projects` | The Projects page: `stores` (each open store's `selector`, `name`, read `status` and `views` with route targets), `aggregate`, `sources` (each with `status`, `configured`, `lastSuccess` and `message`) and `resources` (the Review entry, held items, queue sessions or Beads assignees, each with a route `target`) |
 
 ## Docker Compose
 
@@ -534,7 +599,6 @@ volume:
 ```sh
 docker compose up --build -d                                    # a new, empty store
 BEADS_UI_REPO=https://example.com/you/repo.git docker compose up --build -d   # or clone one
-docker compose exec web beads-ui-web login-link                 # open the link it prints
 ```
 
 On its first start an empty volume gets the clone of `BEADS_UI_REPO` when set, else a new
@@ -552,7 +616,8 @@ other address. This needs a Linux Docker host, or Docker Desktop with host netwo
 
 ```sh
 npm run e2e:install -w apps/web   # once: apps/web/e2e's own install, the harness library and Chromium
-npm test                          # includes the web server suite and the Playwright specs
+npm test                          # the Vitest suites, the web server suite included
+npm run test:e2e                  # the Playwright specs, in full
 ```
 
 `apps/web/e2e/` is its own install root, outside the npm workspaces, because it alone depends on the
@@ -565,9 +630,32 @@ with `FTH_HEAVY_HOSTS` unset, no host runs them.
 
 The Playwright specs under `apps/web/e2e/` run the Board, Backlog, Issue detail, palette,
 Roadmap, Analytics, Sessions, Sprints and Queue specs at 1280 px with a mouse and at 390 px on a touch screen; the
-pointer drags run at 1280 px and the touch Move to menu at 390 px. Each spec gets its own server
-and a temporary store made with `bd init`; the store registry's spec (`stores.spec.ts`) serves
-several such stores from a private home's store inventory. The change feed's suite
+pointer drags run at 1280 px and the touch Move to menu at 390 px. The app shell's spec
+(`apps/web/e2e/shell.spec.ts`) opens its own browser windows instead: a 1470 by 956 laptop window
+at 100%, 200% and 400% zoom, 1280 and 1920 px desktops, a 390 px phone and 1280 px at 500% zoom
+(256 px), and checks at each that the top bar is one row, that Search and Account stay in it,
+that Refresh and the time are in the bar or the More menu and that the sidebar collapses and
+expands. A keyboard test checks the bar's focus order and control names.
+`apps/web/e2e/app-shell.spec.ts` covers the sidebar's rail, preview, pin and drawer, and the
+navigation under both mount paths, Search across stores and the Account and More menus. Each
+Playwright worker starts
+one server on a temporary store made with `bd init`. Before each test it waits until the server
+runs no `bd` call, puts the store, the config file, the write log and
+the server's HOME back as they were after the start, then waits again and checks that nothing
+changed meanwhile, so a test sees no other test's issues or config. A test that leaves
+the server stopped or busy, or leaves any other server state behind (a dispatch, a draft, an
+owner handoff), gets the next test a fresh server (`apps/web/e2e/fixtures.ts`). The Vitest suites
+under `apps/web/test/` start the server in the test process, one per file or per test as each suite
+needs. Their stores come from one store the run makes with `bd init`
+and copies for each suite, renamed to the suite's prefix; when that image, or the copy, differs
+from what the image held when it was made, the store is made with `bd init` instead (`apps/web/test/store.ts`, its global setup in
+`apps/web/test/global-setup.ts`). Every command a suite or spec starts for a store or a served host
+(`bd`, `git`, `beads-ui-web`) runs without the repository variables git exports to its hooks
+(`GIT_DIR`, `GIT_INDEX_FILE` and the rest, `apps/web/test/exec.ts`), and the Vitest global setup
+clears them for the whole run, so neither a store made while a hook runs nor an in-process server
+ever reads the hook's repository. A spec that needs its own options starts its own server with
+`serve()`; the store registry's spec (`stores.spec.ts`) serves several stores from a private home's
+store inventory that way. The change feed's suite
 (`apps/web/test/heads-feed.test.ts`) also starts its own Dolt sql-server on a free loopback port,
 when `dolt` is on `PATH`, to read two stores' heads in one query; without `dolt` that case is
 skipped and the embedded-store cases still run. The work-queue cases run against an
@@ -576,17 +664,71 @@ in-process queue that answers the queue service's routes with its shapes
 `BEADS_UI_LIVE_QUEUE_URL` set to its URL.
 
 One setting bounds how many test processes a run starts: `BEADS_UI_TEST_JOBS`, a whole number
-from 1 to 2, default 1 when unset. It sets turbo's `--concurrency` (package test tasks at once),
-each Vitest config's `maxWorkers`, Playwright's `workers` and how many mod test files
+from 1 to 2, default 1 when unset. It sets turbo's `--concurrency` (test tasks at once, the mod's
+loop and the script tests among them), each Vitest config's `maxWorkers`, Playwright's `workers` and how many mod test files
 `scripts/plugin-test.mjs` runs at once (one by one at 1). The bounds multiply: turbo runs up to
-`BEADS_UI_TEST_JOBS` package tasks and each runs up to `BEADS_UI_TEST_JOBS` workers, so one run
-starts at most `BEADS_UI_TEST_JOBS` squared test processes, 1 by default and 4 at the maximum of 2.
+`BEADS_UI_TEST_JOBS` tasks and each runs up to `BEADS_UI_TEST_JOBS` workers, so one run
+starts at most `BEADS_UI_TEST_JOBS` squared test workers, 1 by default and 4 at the maximum of 2.
+That counts the workers, not what a test itself starts: a web server suite's `bd` calls, or a script
+test's own fixture runs of turbo and of the loop.
 A value outside 1 to 2 fails the run before any test starts.
 
 ```sh
 BEADS_UI_TEST_JOBS=2 npm test     # a faster run on a quiet host, at most 4 test processes
 ```
 
-The pre-commit test hooks skip a commit whose staged paths are all under `docs/` or end in `.md`,
-and run the suite for any other staged path, a deleted or renamed one included. The pre-push test
-gate still runs the Vitest suites, the ones that read documentation included.
+A second setting is the time scale every suite's deadlines are multiplied by, owned by
+`scripts/time-scale.mjs`. It is measured when a deadline is set: the host's one-minute load
+average over its core count, 1 on a host with no more runnable tasks than cores, 3 on a host
+running three times as many, and at most 10. An idle host so keeps every deadline as written, and
+a starved one gets proportionally more time. `BEADS_UI_TIME_SCALE`, a positive number, replaces
+the measurement: 1 runs with the deadlines as written, and a value that is not a positive number
+fails the run before any test starts.
+
+What it multiplies:
+
+- Playwright: the test timeout (90 seconds) and expect timeout (35 seconds), the time a started
+  `beads-ui-web` has to print its URL (60 seconds) and to exit after SIGTERM (30 seconds), each
+  spec's own `test.setTimeout` and `timeout` options, and the time-to-Board bound in `run.spec.ts`
+  (`apps/web/e2e/budget.ts` re-exports the scale).
+- Vitest: each package's `testTimeout` and `hookTimeout`, the `[web] bd_call_timeout_seconds`
+  the web server suites write into their config (30 seconds, `apps/web/test/auth-env.ts`), and a
+  suite's own waits such as the refresher suite's `until()` deadline (20 seconds).
+- The mod's `claude plugin test` loop: a mod test has no `process.env` and no Node API, so
+  `scripts/plugin-test.mjs` writes the scale it reads into the mod folder's gitignored
+  `time-scale.generated.ts` before each file runs, and the hooks kit
+  (`plugins/beads-ui/hooks/tests/kit.ts`) multiplies its 20-second default and each test's own
+  `timeoutMs` by it. Run the hooks tests through the loop (`npm run test:mod -w plugins/beads-ui`),
+  which writes that file first.
+
+Two kinds of wait are not scaled: a pause a spec makes on purpose, such as waiting out the app's
+10-second poll or an undo window, and a bound the app itself promises, such as the feed handing
+over to another tab within one poll interval. A test that asserts a timing property keeps its
+assertion; only the budget it is measured against grows.
+
+A spec that never becomes ready still fails, only later, and Playwright's `retries` stays at 0, so
+no failure passes on a second attempt.
+
+```sh
+npm run test:e2e                          # deadlines scaled by the measured load
+BEADS_UI_TIME_SCALE=1 npm run test:e2e    # the deadlines as written
+BEADS_UI_TIME_SCALE=4 git push            # a fixed scale for every pre-push suite
+```
+
+`npm test` runs turbo over three tasks: every package's `test` (its Vitest suite), the mod's
+`test:mod` (its `claude plugin test` loop) and the root's `test:scripts` (the script tests).
+`npm run test:commit` runs the same but `test:mod`, and `npm run test:push` only `test:mod` and
+`test:scripts`.
+
+The pre-commit test hook runs `npm run test:commit`, never the mod's `claude plugin test` loop or
+the Playwright specs, and skips
+a commit whose staged paths are all under `docs/` or end in `.md`; any other staged path, a
+deleted or renamed one included, runs it. It runs with `BEADS_UI_TEST_SCOPE=commit`, which turbo
+passes to each package: under it `apps/web`'s Vitest config leaves out every suite that imports the
+server (`../server/server.ts`) or a store factory (`./store.ts`, `./host-stores.ts`) and runs the
+rest. Any other value fails the run before turbo starts; unset, every suite runs. The pre-push
+hooks run every Vitest suite, the web server suites and the ones that read documentation included
+(`test-gate` runs `npx vitest run` with `BEADS_UI_TEST_SCOPE` cleared), then the mod's
+`claude plugin test` loop and the script tests (`mod-and-script-tests` runs `npm run test:push`,
+turbo's `test:mod` and `//#test:scripts` tasks, with `BEADS_UI_TEST_SCOPE` cleared), and then the
+Playwright specs in full (`npm run test:e2e`), so no push skips them.

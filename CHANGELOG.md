@@ -8,6 +8,59 @@ documentation.
 
 ## [Unreleased]
 
+### Changed
+
+- `beads_close` now requires a `reason` such as `done: verified the fix`. The web close API
+  returns HTTP 400 with the configured reason classes when the reason is missing or invalid.
+  The web board asks for a class and explanation before closing a card.
+### Added
+
+- `docs/recording/`: two short recordings on a demo store, one of the band and the pane in
+  Claude Code and one of the web app, and `scripts/record-demo.mjs`, which makes both again in a
+  temporary directory. The project README and the plugin README link to them.
+
+### Fixed
+
+- The host refresher no longer starts one `bd vc status` per store on every beat. It takes each
+  store's head from `~/.beads/shared-server/change-keys.json`, which the ai-harness notifier
+  writes every 15 seconds, while the entry is fresh (10 seconds by the file's own bound), and
+  otherwise reads every store's head and working root in one `bd --readonly sql`, which it writes
+  back to the file. A failed read falls back to `bd vc status` per store, and a read after a
+  session's write still reads the store directly (ADR 0016). A 90 second sample on one host
+  counted 57 head reads before.
+- The pane no longer reads the whole store every 10 seconds while the host refresher is running
+  but cannot serve it. On an overloaded Dolt server the refresher's head read timed out, every
+  pane fell back to its own full read, and seven sessions made about one full-store list a second
+  against that same server. The pane now doubles the gap between its own reads, from
+  `refresh_seconds` up to the new `backoff_max_seconds` (300 by default), until a current snapshot
+  returns. A store skipped for its size, a host with no refresher, the read when the pane opens
+  and the read after a write are unchanged. The refresher's head read also gets 20 seconds
+  instead of the counts' 8, so a slow answer still keeps an unchanged store's snapshot current.
+- The host refresher reads each Beads database once a beat, however many linked worktrees open a
+  pane on it. Each worktree's board used to run its own `bd vc status` and its own three board
+  reads, so five ai-harness worktrees with a pane open cost 20 bd starts a beat on the largest
+  store. Under that load the reads missed the beat's deadline, the boards went stale, and every
+  pane fell back to reading bd itself. Now the worktrees share the main tree's head read and one
+  set of board reads: 3 bd starts for those five boards, and each still gets its own file.
+- The web server no longer keeps about 1 GiB of memory after a start that rebuilds the client.
+  The start ran the Vite build inside the server, and the build's native memory stayed in the
+  process for its whole life, mostly in swap. The build now runs as its own process. Measured
+  after a rebuilding start and one Board load, the server's peak resident memory went from
+  1130 MiB to 172 MiB.
+- A card's "Move to" and owner buttons now have screen-reader names that start with the text
+  they show (WCAG 2.5.3, Label in Name), so a voice-control user can say what they see. "Move
+  to" is named "Move to, <id>", and the owner button "<owner or Unassigned>. Change owner of
+  <id>". The shell's axe scan now covers the Board columns too.
+
+## [0.28.2]
+
+### Fixed
+
+- The host refresher no longer counts every store on every beat. It reads each store's Dolt head
+  first and counts the store again only when the head moved; while the head stands still it keeps
+  the counts and counts the done windows again every 10 minutes, so a closed issue still leaves
+  them. For 12 stores of which one changed, a beat now starts 16 `bd` processes instead of 48.
+
 ## [0.26.7]
 
 ### Fixed
@@ -19,6 +72,12 @@ documentation.
   `CLAUDE_CONFIG_DIR`), found by the session id in the transcript path `$.session.info` gives, when
   the person gave that name. A made-up name, two records that disagree, or a refused
   `$.session.info` leave the session unnamed, as before; `CLAUDE_CODE_TASK_LIST_ID` still wins.
+- The band and `/bu` work in a copy of the mod that no `session.start` reached. Every bind used
+  to sit in the `session.start` hook, so a copy loaded into a session already running drew no
+  band, and `/bu` answered "beads-ui could not open its pane". The copy now binds on whichever
+  reaches it first: `session.start`, the band's first draw or the command, reading the session's
+  directory from `$.session.cwd` when no `session.start` gave it. The bind runs once per copy, so
+  a later or a repeated `session.start` registers no command twice and binds nothing again.
 
 ## [0.26.5]
 

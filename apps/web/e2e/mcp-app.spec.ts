@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { boardHtml } from "../../../packages/mcp-server/src/view.ts";
+import { budget } from "./budget.ts";
 import { expect, test } from "./fixtures.ts";
 
 interface HostLog {
@@ -75,7 +76,7 @@ async function openView(page: Page) {
     document.body.append(frame);
   }, html);
   const log = () => page.evaluate(() => (window as unknown as { hostLog: HostLog }).hostLog);
-  await expect.poll(async () => (await log()).initialized, { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => (await log()).initialized, { timeout: budget(20_000) }).toBe(true);
   return { log, view: page.frameLocator("#app") };
 }
 

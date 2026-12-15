@@ -197,18 +197,20 @@ Changing the owner field on a task with a live claim sends a handoff request to 
 
 Board, Backlog, Sprints, Roadmap, Analytics, Sessions and Issue detail are as Phase 3 of the beads-ui design specifies, with additions. Phase 3's criteria do not cover everything the ask names, so Phase W1 adds a Sprint view, manual rank on by default in the web app so cards and backlog rows can be rearranged ([D-21](#d-21)), and inline edits of priority, status and owner. From the research come filtered views as shareable URLs (as in Linear's 2026 changes) and a setting to turn off or remap single-key shortcuts ([D-12](#d-12)).
 
+The [responsive layout and app shell design](beads-ui-responsive-app-shell-design.md) covers board sizing, navigation and unified project discovery.
+
 ### Backend and live updates
 
 The server reads task fields through the host refresher's snapshots and `bd --json`, and writes through guarded `bd` calls (D-4 and D-26 of the beads-ui design). It detects change across every allowed store with one Dolt heads query and pushes Server-Sent Events to open tabs ([D-13](#d-13)). Sessions, prompts, receipts and review items come from the ai-core work queue where it runs; elsewhere a local append-only store holds dispatch records ([D-14](#d-14)). Receiving sessions fetch a dispatch and post its receipts through the server's receiver API, over the same access route as the browser, through the host's notifier, which holds a per-host receiver token and fetches only for the session a dispatch is addressed to (T-W0.3). Every store and queue read is filtered through the host's repository allowlist ([D-18](#d-18)).
 
 ### Access for each machine pair
 
-On the work pair, the server binds to loopback on host-c and host-a reaches it through one more entry in the pair transport's supervised Session Manager port forward, with an SSH local forward as the fallback ([D-16](#d-16)). On the personal pair, the server binds to loopback on host-b and is published to host-f with `tailscale serve` at `/beads`, standalone ([D-16](#d-16)); under [D-15](#d-15), which Sergei approved, it is also registered in app-portal's `apps.yaml` as a `kind: portal` member. The server adds its own authentication on both pairs: a per-host token on every request, with the tailnet identity recorded but never trusted on its own ([D-17](#d-17)).
+The server binds loopback and exposes remote access through tailnet-only Tailscale Serve. It opens directly at `/beads/` and can be registered in app-portal as a `kind: portal` member. See the [current access procedure](../procedures/web-access.md).
 
 ```mermaid
 flowchart TB
   subgraph work["Work pair"]
-    A1["host-a browser"] -->|"Session Manager port forward"| W1["beads-ui server, loopback, host-c"]
+    A1["host-a browser"] -->|"tailscale serve /beads"| W1["beads-ui server, loopback, host-c"]
     W1 --> Q1["ai-core work queue"]
     W1 --> BS1["Work stores only"]
   end
@@ -218,7 +220,7 @@ flowchart TB
   end
 ```
 
-Legend: both servers check Host, Origin and Fetch Metadata on every write and require the per-host token on every request; the personal pair's server also records the tailnet identity Tailscale Serve adds and never trusts it without the token.
+Both servers allowlist Host, check browser writes and require independent receiver, MCP and admin credentials.
 
 ### Stack and look
 
@@ -282,7 +284,6 @@ allow_repos = ["..."]            # the per-host repository allowlist (D-18)
 hosts = ["localhost", "127.0.0.1"]   # Host values accepted
 origins = ["http://localhost:<port>"] # exact Origin values accepted when Sec-Fetch-Site is absent
 dispatch_identities = ["..."]       # tailnet identities allowed to dispatch on the personal pair
-browser_secret = "state:browser-secret"   # references to generated credentials, never values
 receiver_token = "state:receiver-token"
 mcp_token = "state:mcp-token"
 configured_user = "sergei"            # the one person whose dispatches the server signs
@@ -308,7 +309,7 @@ Version 1, fixed by the build's coordinator on 2026-11-09 so the Node signer and
 
 ### Receiver API
 
-Version 1. Every receiver route is under `/api/receiver/v1/` and is authorised only by a receiver token (T-W0.1, T-W0.3), never by the browser session. Each receiving host holds its own token; the server's `receiver_token` reference names a map from host name to the token's SHA-256 in its state directory, so a token identifies exactly one host.
+Version 1. Every receiver route is under `/api/receiver/v1/` and is authorised only by a receiver token (T-W0.1, T-W0.3). Each receiving host holds its own token; the server's `receiver_token` reference names a map from host name to the token's SHA-256 in its state directory, so a token identifies exactly one host.
 
 | Route | Request | Answer |
 |---|---|---|
@@ -357,19 +358,11 @@ Nothing that can make a session act ships before this phase: every later phase d
     - [ ] `When a browser write arrives with Sec-Fetch-Site set to cross-site, same-site or none, the system shall reject it.`
     - [ ] `When a browser write arrives with no Sec-Fetch-Site header, the system shall accept it on that check only if its Origin exactly equals an allowed origin.`
     - [ ] `When a request reaches the receiver API, the system shall authorise it by the receiver token and the host and session match of T-W0.3, and shall not apply the browser checks.`
-    - [ ] `When any browser request arrives on either pair, the system shall require the browser session, and shall reject the request without it whatever identity headers it carries.`
-    - [ ] `Where the server runs behind Tailscale Serve, the system shall record the Tailscale-User-Login identity on each write and shall refuse a dispatch whose recorded identity is not on the host's dispatch list, in addition to the token.`
-    - [ ] `If a request reaches the loopback listener directly with Tailscale identity headers and no valid token, then the system shall reject it.`
-    - [ ] `If the server is bound beyond loopback without the auth layer configured, then the system shall refuse to start and shall name the required setting.`
-    - [ ] `If any [auth] key is missing, empty or malformed, or a referenced credential file is unreadable or not mode 0600, then the server shall refuse to start and name the key, on loopback too.`
-    - [ ] `When the launch command prints a one-time link, its code shall expire after five minutes, and the server shall exchange it once for a session cookie marked HttpOnly and SameSite=Strict and scoped to the app's base path.`
-    - [ ] `If a one-time code is presented a second time or after it expires, then the server shall refuse it and set no cookie.`
-    - [ ] `When the browser opens the SSE stream, the server shall authenticate it by the session cookie, and no token shall appear in a URL after the exchange or in browser storage.`
-    - [ ] `When a session is 12 hours old, or idle for 2 hours, the server shall end it and the cookie shall stop working.`
-    - [ ] `When the user logs out, the server shall revoke that session on the server and clear its cookie.`
-    - [ ] `When the host's revoke command names one session, the server shall end that session only.`
-    - [ ] `When the per-host secret is rotated, every existing session cookie shall stop working.`
-    - [ ] `When a request reaches a browser route, the server shall require the browser session cookie; a receiver route, the receiver token; an MCP route, the MCP token; and shall refuse a request carrying only another route's credential.`
+    - [ ] `When a browser request arrives with an allowed Host and passes any applicable write checks, the server shall admit it without a session.`
+    - [ ] `When a browser write includes Tailscale-User-Login, the server shall record that identity. When a dispatch includes that header, the server shall refuse it if the identity is outside the dispatch allowlist.`
+    - [ ] `If [web] host is outside loopback, the server shall refuse to start and name the setting.`
+    - [ ] `If a required [auth] key is missing, empty or malformed, or a credential file is unreadable or not mode 0600, the server shall refuse to start and name the credential or key.`
+    - [ ] `When a request reaches a receiver, MCP or admin route, the server shall require that route's credential and refuse a credential for another route class.`
     - [ ] `When the server starts, it shall read the MCP token and the host's configured user from [auth] and refuse to start if either is missing.`
   - **T-W0.2 Allowlist**
     - [ ] `When the server starts, the system shall open only the stores whose repositories are on the host's allowlist.`
@@ -570,13 +563,13 @@ Nothing that can make a session act ships before this phase: every later phase d
 | # | Risk | Impact | Mitigation |
 |---|------|--------|------------|
 | 1 | Automatic wakes stay off because no host's wake policy is switched on | Prompts land only at a session's next turn end; the auto-trigger the ask wants is slow | The composer states the delivery mode plainly; a bd dependency edge ties the build's ladder phase to each host's policy being switched on, and Phase W2's exit gate proves it switched on for every host it tests; turn-end delivery means nothing is lost |
-| 2 | A web page or local process on the laptop sends a forged prompt through the forwarded port | An agent runs instructions Sergei never typed | D-17's Host, Origin and Fetch Metadata checks and per-host token; D-8's envelope verified on the receiving host; prompts never carry shell commands the session runs without its own judgment |
+| 2 | A web page or local process on the laptop sends a forged prompt through the forwarded port | An agent runs instructions Sergei never typed | D-17's Host, Origin and Fetch Metadata checks; D-8's envelope verified on the receiving host; prompts never carry shell commands the session runs without its own judgment |
 | 3 | A private store is read on the work host | Personal content shown on an employer machine | D-18's per-host allowlist, enforced in the server's store registry and its queue reads, fail closed on an unlisted repository; the goals design's host-startup guard |
 | 4 | One-key approval records an answer Sergei did not mean | A decision moves on a mis-key | D-3's answer names the option and says it came from a control; a five-second undo; the held store keeps the record |
 | 5 | Bulk review floods sessions with turns | Token spend spikes | D-6's coalescing window and per-session rate cap |
 | 6 | The queue dashboard and this web app diverge | Two dashboards to maintain | D-11: the built dashboard is the port source, and ai-core's owner retires it after parity |
 | 7 | Dispatch to a paused goal resumes it | A rate-limited session restarts into the limit | D-10 waits until the pause clears and then releases the dispatch automatically; "deliver now" overrides |
-| 8 | A local process forges Tailscale identity headers on the loopback listener | A forged request is taken as Sergei's | D-17 requires the per-host token on every request; identity headers are never trusted alone; a forged-header test |
+| 8 | A local process forges Tailscale identity headers on the loopback listener | A forged request is taken as Sergei's | Tailnet policy governs remote access. Processes on the server can reach loopback and supply identity headers |
 | 9 | A stored dispatch is altered after signing | A session acts on text Sergei did not send | The envelope signs `body_ref` and `created_by` with the rest; the receiver checks the body's hash (T-W0.4) |
 
 ## Open Questions
@@ -1413,7 +1406,7 @@ Mitigation: one procedure doc covers both shapes, and the SSH local forward over
 <!-- decision-record: chosen-option=(a); ai-family=claude; ai-model=us.anthropic.claude-opus-5-5; ai-effort=high; ai-profile=architect -->
 <!-- decision-lineage: decision-id=BU-mg2.5.3/D-17; decision-topic=authentication of requests to the web server; governs=apps:web,security:auth; normalized-proposition=the web server requires Host, Origin and Fetch Metadata checks and a per-host token on both pairs and never trusts identity headers alone; applicability=phase:W0; outcome-id=; relation=different-question; related-decision-id=BU-mg2.2/D-14; supersedes=; approval-log-decision-id=; approval-actor=; approval-date=; approval-commit= -->
 
-Mitigation: the per-host secret is generated at first start into the host's state directory. A launch command on the host prints a one-time link whose code expires in five minutes; the server exchanges the code once for an `HttpOnly`, `SameSite=Strict` session cookie scoped to the base path, which the browser sends on every request and on the SSE stream, so no token appears in a URL after the exchange or in browser storage. Every write also needs the `X-Beads-UI` header. A session ends after 12 hours, or 2 idle hours; logout revokes it on the server; a host command revokes one session; rotating the secret ends every session. The receiver token for sessions (T-W0.3) is separate. The server refuses to start beyond loopback without the auth layer, and tests pin replay, storage, CSRF, SSE, revocation and forged headers (T-W0.1). Confidence: high.
+**Superseded on 2026-11-30.** Browser sign-in was removed. The server refuses non-loopback binds, and tailnet-only Tailscale Serve provides remote access. The Host allowlist, write checks, dispatch identity check and independent service credentials still apply. See the [access procedure](../procedures/web-access.md).
 
 ---
 

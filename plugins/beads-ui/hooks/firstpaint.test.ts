@@ -183,6 +183,109 @@ describe("the first paint (T-1B.8)", () => {
   });
 });
 
+const CONFIG = "/home/me/.config/beads-ui/beads-ui.toml";
+/** The entry the refresher writes for a store whose head read timed out on a loaded server. */
+const HEAD_TIMED_OUT = { ok: false, error: "bd vc status failed (timed out or could not start)" };
+const openReads = (w: ReturnType<typeof world>) => w.keys().filter((key) => key === OPEN_LIST);
+
+/**
+ * Plays `seconds` of refreshes ten seconds apart and answers the seconds, from the first, at
+ * which the pane ran its own open-issues read.
+ */
+async function readSeconds(w: ReturnType<typeof world>, seconds: number): Promise<number[]> {
+  const at: number[] = [];
+  for (let second = 10; second <= seconds; second += 10) {
+    const before = openReads(w).length;
+    await w.clock.advance(10_000);
+    if (openReads(w).length > before) at.push(second);
+  }
+  return at;
+}
+
+const gaps = (at: readonly number[]) => at.slice(1).map((second, i) => second - (at[i] ?? 0));
+
+describe("the pane's own reads while the refresher cannot serve the store", () => {
+  test("should space its reads out, doubling from refresh_seconds up to backoff_max_seconds, while a live refresher reports the store unread", async ($, on) => {
+    const files = {
+      ...snapshotFiles({ entry: HEAD_TIMED_OUT }),
+      [CONFIG]: "[stores.default]\nbackoff_max_seconds = 60\n",
+    };
+    const w = world(on, { refresher: true, files });
+    await $.session.start(SESSION);
+    await w.clock.settle();
+
+    const at = await readSeconds(w, 400);
+
+    expect(gaps([0, ...at])).toEqual([10, 20, 40, 60, 60, 60, 60, 60]);
+  });
+
+  test("should draw a current snapshot once it returns and read at refresh_seconds again after it", async ($, on) => {
+    const files = {
+      ...snapshotFiles({ entry: HEAD_TIMED_OUT }),
+      [CONFIG]: "[stores.default]\nbackoff_max_seconds = 60\n",
+    };
+    const { w, ui } = await opened($, on, { refresher: true, files });
+    expect(gaps([0, ...(await readSeconds(w, 130))])).toEqual([10, 20, 40, 60]);
+
+    const now = await w.clock.now();
+    const current = snapshotFiles({ rows: ROWS.slice(0, 5), entry: { checkedAt: now } });
+    for (const [path, text] of Object.entries(current)) w.files.set(path, text);
+    const served = openReads(w).length;
+    await w.clock.advance(10_000);
+
+    expect(openReads(w)).toHaveLength(served);
+    expect(await cards(ui)).toHaveLength(5);
+
+    for (const [path, text] of Object.entries(snapshotFiles({ entry: HEAD_TIMED_OUT }))) {
+      w.files.set(path, text);
+    }
+    expect(await readSeconds(w, 80)).toEqual([10, 20, 40, 80]);
+  });
+
+  test("should read at refresh_seconds when no refresher holds a lease", async ($, on) => {
+    const files = { ...snapshotFiles({ entry: HEAD_TIMED_OUT }) };
+    const w = world(on, { files });
+    await $.session.start(SESSION);
+    await w.clock.settle();
+
+    const at = await readSeconds(w, 120);
+
+    expect(gaps([0, ...at])).toEqual(Array(12).fill(10));
+  });
+
+  test("should read at refresh_seconds a store the refresher hands to the pane for its size", async ($, on) => {
+    const error =
+      "its board snapshot would be 5.0 MiB, past the 4 MiB a session can read; the pane reads this store itself";
+    const files = snapshotFiles({ entry: { ok: false, error, paneReads: true } });
+    const w = world(on, { refresher: true, files });
+    await $.session.start(SESSION);
+    await w.clock.settle();
+
+    const at = await readSeconds(w, 120);
+
+    expect(gaps([0, ...at])).toEqual(Array(12).fill(10));
+  });
+
+  test("should read bd at once when the pane opens while it is spacing its reads out", async ($, on) => {
+    const files = {
+      ...snapshotFiles({ entry: HEAD_TIMED_OUT }),
+      [CONFIG]: "[stores.default]\nbackoff_max_seconds = 60\n",
+    };
+    const w = world(on, { refresher: true, files });
+    await $.session.start(SESSION);
+    await w.clock.settle();
+    expect(gaps([0, ...(await readSeconds(w, 130))])).toEqual([10, 20, 40, 60]);
+    await w.clock.advance(10_000);
+    const before = openReads(w).length;
+
+    await $.command.run(BU);
+    await mount($);
+    await w.clock.settle();
+
+    expect(openReads(w)).toHaveLength(before + 1);
+  });
+});
+
 describe("the board's bounded read (T-1B.8)", () => {
   test("should read the open issues and the newest closed page, never every closed issue", async ($, on) => {
     const { w } = await opened($, on, {});

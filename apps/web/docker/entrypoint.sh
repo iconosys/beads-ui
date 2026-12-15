@@ -30,7 +30,6 @@ allow_repos = ["work"]
 hosts = ["127.0.0.1", "localhost"]
 origins = ["http://127.0.0.1:${port}"]
 dispatch_identities = ["${user}@localhost"]
-browser_secret = "state:browser-secret"
 receiver_token = "state:receiver-tokens.json"
 mcp_token = "state:mcp-token"
 configured_user = "${user}"

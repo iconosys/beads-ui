@@ -17,7 +17,11 @@ fi
 
 git config --local --unset-all core.hooksPath 2>/dev/null || true
 
-pre-commit install --overwrite --install-hooks --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
+if ! pre-commit install --overwrite --install-hooks --hook-type pre-commit --hook-type commit-msg --hook-type pre-push; then
+    echo "ERROR: 'pre-commit install' failed -- hooks are NOT active." >&2
+    echo "  Fix the error above and re-run: bash .githooks/install.sh" >&2
+    exit 1
+fi
 
 echo ""
 echo "Hooks active for pre-commit + commit-msg + pre-push stages."

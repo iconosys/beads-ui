@@ -6,6 +6,7 @@ import {
   analyticsReadArgvs,
   analyticsView,
   beadsSessionsView,
+  CLOSED_STATUS,
   closedBeforeCountArgv,
   costPerIssue,
   currentSprint,
@@ -390,6 +391,14 @@ export async function queueStatusWrite(
     !LEASED_QUEUE_STATES.includes(task.value.queueState)
   ) {
     return {};
+  }
+  if (to === CLOSED_STATUS) {
+    return {
+      reply: failure({
+        kind: "handoff-required",
+        message: `${task.value.ownerSession} holds ${id} in the work queue and must close it with a reason`,
+      }),
+    };
   }
   const requested = await queue.requestStatus(repo, id, to, shown);
   if (!requested.ok) {

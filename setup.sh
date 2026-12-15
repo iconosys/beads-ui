@@ -52,6 +52,8 @@ if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ]; then
     else
         warn "Python project detected but uv is required. Install: https://docs.astral.sh/uv/"
     fi
+elif [ -d tests ] && find tests -maxdepth 2 -name '*.py' -print -quit 2>/dev/null | grep -q .; then
+    warn "tests/*.py exists without pyproject.toml, setup.py, or setup.cfg; skipping .venv creation. Add a Python manifest or set include_python_tests: false in .copier-answers.yml so pre-push test-gate is not blocked."
 fi
 
 if [ -f package.json ]; then
@@ -153,18 +155,25 @@ Write a clear, compelling About section (2-4 paragraphs) that expands this visio
 Keep the tone professional but approachable. Do NOT include a heading — just the body paragraphs.
 Do NOT wrap output in markdown code fences. Output ONLY the paragraphs.
 VISIONEOF
-        claude --print --output-format text --max-turns 1 --prompt "$VISION_PROMPT" \
-            > /tmp/vision_expanded.md 2>/dev/null
+        vision_tmp=$(mktemp "${TMPDIR:-/tmp}/project-vision.XXXXXX") || {
+            warn "Could not create a secure temporary file for the project vision."
+            vision_tmp=""
+        }
+        if [ -n "$vision_tmp" ]; then
+            chmod 600 "$vision_tmp"
+            trap 'rm -f -- "$vision_tmp"' EXIT HUP INT TERM
+            claude --print --output-format text --max-turns 1 --prompt "$VISION_PROMPT" \
+                > "$vision_tmp" 2>/dev/null || true
+        fi
 
-        if [ -s /tmp/vision_expanded.md ]; then
-            python3 -c "
-import re, sys
-readme = open('README.md').read()
-expanded = open('/tmp/vision_expanded.md').read().strip()
-# Replace the HTML comment placeholder with the expanded text
-readme = readme.replace('<!-- AI-expanded project statement will be inserted here by setup.sh -->', expanded)
-open('README.md', 'w').write(readme)
-" 2>/dev/null
+        if [ -n "$vision_tmp" ] && [ -s "$vision_tmp" ]; then
+            python3 -c '
+import sys
+readme = open("README.md").read()
+expanded = open(sys.argv[1]).read().strip()
+readme = readme.replace("<!-- AI-expanded project statement will be inserted here by setup.sh -->", expanded)
+open("README.md", "w").write(readme)
+' "$vision_tmp" 2>/dev/null
             if [ $? -eq 0 ]; then
                 git add README.md
                 if git commit -m "docs: Expand project vision in README" 2>/dev/null; then
@@ -177,10 +186,12 @@ open('README.md', 'w').write(readme)
             else
                 warn "Failed to update README — you can expand it manually later."
             fi
-        else
+        elif [ -n "$vision_tmp" ]; then
             warn "Claude didn't return output — skipping vision expansion."
         fi
-        rm -f /tmp/vision_expanded.md
+        if [ -n "$vision_tmp" ]; then
+            rm -f -- "$vision_tmp"
+        fi
     fi
 else
     if ! grep -q "Original Vision" README.md 2>/dev/null; then

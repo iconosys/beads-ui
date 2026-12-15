@@ -49,6 +49,21 @@ import tokenize
 from dataclasses import dataclass
 from pathlib import Path
 
+try:
+    from py_interpreter_bootstrap import ensure_supported_python
+except ModuleNotFoundError:
+
+    def ensure_supported_python(minimum=(3, 11)):
+        """Refuse a too-old interpreter when the bootstrap sibling is absent."""
+        if sys.version_info < minimum:
+            sys.exit(
+                f"comment_ratchet.py needs Python {minimum[0]}.{minimum[1]} or newer; "
+                f"this is {sys.version.split()[0]}"
+            )
+
+
+ensure_supported_python()
+
 BASELINE = "comment-baseline.json"
 EXTRA_DIRECTIVES = "comment-directives.txt"
 SKIP_FILES = ("comment-skip.txt", "comment-skip.local.txt")

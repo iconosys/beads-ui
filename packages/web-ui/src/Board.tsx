@@ -10,7 +10,7 @@ import {
   extractClosestEdge,
 } from "@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge";
 import type { BoardView, CardView, ColumnHeaderView } from "@beads-ui/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { MoveToMenu, type SprintTarget } from "./MoveToMenu.tsx";
 import { tokenVar } from "./tokens.ts";
 
@@ -74,8 +74,26 @@ interface CardProps {
 
 function Card({ card, status, rank, selected, index, props }: CardProps) {
   const ref = useRef<HTMLLIElement>(null);
+  const titleRef = useRef<HTMLAnchorElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const detailsId = useId();
+  const [titleClipped, setTitleClipped] = useState(false);
+  const [titleExpanded, setTitleExpanded] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [edge, setEdge] = useState<Edge | null>(null);
   const [dragging, setDragging] = useState(false);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Changed text can change overflow without resizing the clamped box.
+  useEffect(() => {
+    const title = titleRef.current;
+    if (title === null || titleExpanded || typeof ResizeObserver === "undefined") return;
+    const measure = () => setTitleClipped(title.scrollHeight > title.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(title);
+    measure();
+    return () => observer.disconnect();
+  }, [card.title, titleExpanded]);
 
   useEffect(() => {
     const element = ref.current;
@@ -104,6 +122,11 @@ function Card({ card, status, rank, selected, index, props }: CardProps) {
     );
   }, [card.id, card.pending, status, rank]);
   const repository = props.repositoryOf?.(card.id);
+  const priority = (
+    <span className="bu-priority" style={{ color: tokenVar(card.priorityToken) }}>
+      {card.priority}
+    </span>
+  );
 
   return (
     <li
@@ -117,21 +140,24 @@ function Card({ card, status, rank, selected, index, props }: CardProps) {
       aria-current={selected ? "true" : undefined}
       aria-label={`${card.displayId} ${card.title}`}
       onPointerDown={() => props.onSelect(card.id)}
-      onFocus={() => props.onSelect(card.id)}
+      onFocus={(event) => {
+        props.onSelect(card.id);
+        if (detailsRef.current?.contains(event.target)) setDetailsOpen(true);
+      }}
     >
       <div className="bu-card-head">
         <span className="bu-id">{card.displayId}</span>
-        {repository !== undefined && <span className="bu-repo">{repository}</span>}
-        {props.renderPriority === undefined ? (
-          <span className="bu-priority" style={{ color: tokenVar(card.priorityToken) }}>
-            {card.priority}
-          </span>
-        ) : (
-          props.renderPriority(card.id)
-        )}
+        <span
+          className={props.renderPriority === undefined ? undefined : "bu-card-compact-priority"}
+        >
+          {priority}
+        </span>
       </div>
       <a
+        ref={titleRef}
+        id={titleId}
         className="bu-card-title"
+        data-expanded={titleExpanded || undefined}
         href={props.issueHref(card.id)}
         draggable={false}
         onClick={(event) => {
@@ -142,12 +168,18 @@ function Card({ card, status, rank, selected, index, props }: CardProps) {
       >
         {card.title}
       </a>
-      <div className="bu-card-foot">
-        {props.renderOwner === undefined ? (
-          <span className="bu-assignee">{card.assignee}</span>
-        ) : (
-          props.renderOwner(card.id)
-        )}
+      {(titleClipped || titleExpanded) && (
+        <button
+          type="button"
+          className="bu-button bu-card-title-toggle"
+          aria-controls={titleId}
+          aria-expanded={titleExpanded}
+          onClick={() => setTitleExpanded(!titleExpanded)}
+        >
+          {titleExpanded ? "Show less" : "Show full title"}
+        </button>
+      )}
+      <div className="bu-card-move">
         <MoveToMenu
           cardLabel={card.displayId}
           targets={card.moveTargets}
@@ -161,6 +193,33 @@ function Card({ card, status, rank, selected, index, props }: CardProps) {
             ? { onStep: (delta: -1 | 1) => props.onReorder(card.id, Math.max(0, index + delta)) }
             : {})}
         />
+      </div>
+      <button
+        type="button"
+        className="bu-button bu-card-details-toggle"
+        aria-controls={detailsId}
+        aria-expanded={detailsOpen}
+        onClick={() => setDetailsOpen(!detailsOpen)}
+      >
+        Card details and actions
+      </button>
+      <div
+        ref={detailsRef}
+        id={detailsId}
+        className="bu-card-details"
+        data-open={detailsOpen || undefined}
+      >
+        {repository !== undefined && <span className="bu-repo">{repository}</span>}
+        {props.renderPriority !== undefined && (
+          <span className="bu-card-priority-edit">{props.renderPriority(card.id)}</span>
+        )}
+        <div className="bu-card-owner">
+          {props.renderOwner === undefined ? (
+            <span className="bu-assignee">{card.assignee}</span>
+          ) : (
+            props.renderOwner(card.id)
+          )}
+        </div>
       </div>
     </li>
   );
@@ -268,10 +327,25 @@ export function Board(props: BoardProps) {
   );
 
   return (
-    <div className="bu-board" aria-busy={view.loading}>
-      {view.columns.map((header, i) => (
-        <Column key={header.status} header={header} cards={cells[i] ?? []} props={props} />
-      ))}
+    <div className="bu-board-container" aria-busy={view.columns.length === 0 && view.loading}>
+      {view.columns.length === 0 ? (
+        <p className="bu-board-empty" role="status">
+          {view.loading ? "Loading board" : (view.errorLine ?? "No board statuses")}
+        </p>
+      ) : (
+        <section
+          className="bu-board"
+          aria-label="Board columns"
+          aria-busy={view.loading}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable columns must be keyboard reachable.
+          tabIndex={0}
+          style={{ "--bu-board-columns": view.columns.length } as CSSProperties}
+        >
+          {view.columns.map((header, i) => (
+            <Column key={header.status} header={header} cards={cells[i] ?? []} props={props} />
+          ))}
+        </section>
+      )}
     </div>
   );
 }

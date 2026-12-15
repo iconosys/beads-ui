@@ -9,7 +9,6 @@ import {
   repoName,
   SAME_ORIGIN_WRITE,
   send,
-  signIn,
 } from "./auth-env.ts";
 import { scriptedBd, shQuote } from "./host-stores.ts";
 import { createStore, type TestStore } from "./store.ts";
@@ -58,11 +57,10 @@ async function serverWhereAfterItsRead(neighbour: string, change: string[]) {
     bdEnv: racing.env,
   });
   cleanup.push(server.close);
-  const cookie = await signIn(server);
   return (path: string, body: unknown) =>
     send(server, path, {
       method: "POST",
-      headers: { ...SAME_ORIGIN_WRITE, cookie },
+      headers: SAME_ORIGIN_WRITE,
       body: JSON.stringify(body),
     });
 }

@@ -11,6 +11,7 @@
       "plugins/**",
       "packages/**",
       "apps/**",
+      "translation/**/*.ts",
       "scripts/**/*.mjs",
       "*.json",
       "*.ts",
@@ -35,6 +36,11 @@
       "quoteStyle": "double"
     }
   },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
   "assist": {
     "enabled": true,
     "actions": {
@@ -44,6 +50,10 @@
     }
   },
   "overrides": [
+    {
+      "includes": ["translation/**/*.ts"],
+      "linter": { "rules": { "suspicious": { "noUndeclaredEnvVars": "off" } } }
+    },
     {
       "includes": ["plugins/beads-ui/core/src/**"],
       "linter": {

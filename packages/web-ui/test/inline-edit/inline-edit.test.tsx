@@ -114,7 +114,7 @@ describe("inline edits", () => {
     const write = vi.fn(async () => undefined);
     renderRow(write);
 
-    const trigger = screen.getByRole("button", { name: /Owner of t-1: none/ });
+    const trigger = screen.getByRole("button", { name: "Unassigned. Change owner of t-1" });
     trigger.focus();
     await userEvent.keyboard("{Enter}");
 
@@ -131,13 +131,13 @@ describe("inline edits", () => {
     });
     renderRow(write);
 
-    await userEvent.click(screen.getByRole("button", { name: /Owner of t-1/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Change owner of t-1$/ }));
     await userEvent.click((await screen.findAllByRole("menuitem"))[0] as HTMLElement);
 
     expect(await screen.findByText("Owner not written")).toBeTruthy();
     expect(screen.getByText("session-a holds the claim on t-1; nothing was written")).toBeTruthy();
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Owner of t-1: none/ })).toBeTruthy(),
+      expect(screen.getByRole("button", { name: "Unassigned. Change owner of t-1" })).toBeTruthy(),
     );
   });
 });

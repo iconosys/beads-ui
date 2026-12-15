@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { budget } from "../../../scripts/time-scale.mjs";
 import type { ConfigEnv } from "../server/config.ts";
 import type { RunningServer } from "../server/server.ts";
+import { storeEnv } from "./exec.ts";
 
 const exec = promisify(execFile);
 
@@ -17,7 +19,6 @@ export const AUTH_DEFAULTS: Readonly<Record<string, string | string[]>> = {
   hosts: ["127.0.0.1", "localhost"],
   origins: ["http://127.0.0.1:4810"],
   dispatch_identities: ["owner@example.com"],
-  browser_secret: "state:browser-secret",
   receiver_token: "state:receiver-tokens.json",
   mcp_token: "state:mcp-token",
   configured_user: "owner",
@@ -25,6 +26,20 @@ export const AUTH_DEFAULTS: Readonly<Record<string, string | string[]>> = {
   signing_key_id: "host-a-20261109",
   trusted_keys: "state:trusted-dispatch-keys.json",
 };
+
+/** Each suite's `[web] bd_call_timeout_seconds` before the time scale, which hostConfig applies. */
+export const TEST_BD_CALL_TIMEOUT_SECONDS = 30;
+const BD_CALL_TIMEOUT_KEY = "bd_call_timeout_seconds";
+const WEB_TABLE = "[web]\n";
+
+function withCallTimeout(extra: string | undefined): string {
+  const seconds = budget(TEST_BD_CALL_TIMEOUT_SECONDS * 1000) / 1000;
+  const line = `${BD_CALL_TIMEOUT_KEY} = ${seconds}\n`;
+  if (extra === undefined) return `${WEB_TABLE}${line}`;
+  if (extra.includes(BD_CALL_TIMEOUT_KEY)) return extra;
+  if (extra.includes(WEB_TABLE)) return extra.replace(WEB_TABLE, `${WEB_TABLE}${line}`);
+  return `${extra}\n${WEB_TABLE}${line}`;
+}
 
 const tomlValue = (value: string | string[]) =>
   Array.isArray(value)
@@ -46,7 +61,7 @@ export function hostConfig(options: {
   for (const [key, value] of Object.entries(auth)) {
     if (value !== undefined) lines.push(`${key} = ${tomlValue(value)}`);
   }
-  if (options.extra !== undefined) lines.push("", options.extra);
+  lines.push("", withCallTimeout(options.extra));
   return `${lines.join("\n")}\n`;
 }
 
@@ -78,7 +93,7 @@ export async function hostEnv(text?: string): Promise<HostEnv> {
     stateDir: join(stateHome, "beads-ui", "web"),
     configFile,
     write: (content) => writeFile(configFile, content),
-    processEnv: () => ({ ...process.env, XDG_CONFIG_HOME: configHome, XDG_STATE_HOME: stateHome }),
+    processEnv: () => ({ ...storeEnv(), XDG_CONFIG_HOME: configHome, XDG_STATE_HOME: stateHome }),
     remove: () => rm(root, { recursive: true }),
   };
   if (text !== undefined) await env.write(text);
@@ -109,6 +124,7 @@ export function send(
       {
         host: "127.0.0.1",
         port: server.port,
+        agent: false,
         path,
         method: options.method ?? "GET",
         headers: { host: `127.0.0.1:${server.port}`, ...options.headers },
@@ -140,28 +156,6 @@ export const SAME_ORIGIN_WRITE = {
   "x-beads-ui": "1",
   "sec-fetch-site": "same-origin",
 };
-
-/** The `name=value` of a reply's session cookie, from its Set-Cookie. */
-export function sessionCookie(reply: Reply): string | undefined {
-  const raw = reply.headers["set-cookie"];
-  const first = Array.isArray(raw) ? raw[0] : raw;
-  return first?.split(";")[0];
-}
-
-/** Exchanges `path` (a sign-in link's path) and returns the session cookie it sets. */
-export async function exchange(server: RunningServer, path: string): Promise<Reply> {
-  return send(server, path, { headers: { "sec-fetch-site": "none" } });
-}
-
-/** Signs in through a code the server mints, and returns the `Cookie` header value. */
-export async function signIn(server: RunningServer): Promise<string> {
-  const reply = await exchange(server, server.auth.mintCode().path);
-  const cookie = sessionCookie(reply);
-  if (reply.status !== 303 || cookie === undefined) {
-    throw new Error(`sign-in failed: ${reply.status} ${reply.text}`);
-  }
-  return cookie;
-}
 
 /** Runs the beads-ui-web command with `args` in `cwd` and the host env; never throws on exit. */
 export async function runCli(

@@ -30,6 +30,17 @@ afterAll(async () => {
 });
 
 describe("the server over stdio (T-4.1)", () => {
+  it("should advertise and enforce a required close reason", async () => {
+    const id = await world.store.create("Keep open without an MCP reason");
+    const { tools } = await app.client.listTools();
+    const schema = tools.find((tool) => tool.name === "beads_close")?.inputSchema;
+    expect(schema?.required).toContain("reason");
+    expect(JSON.stringify(schema?.properties?.reason)).toContain("superseded:");
+    const reply = await app.client.callTool({ name: "beads_close", arguments: { id } });
+    expect(reply.isError).toBe(true);
+    expect(textOf(reply)).toContain("reason");
+    expect((await world.store.show(id)).status).toBe("open");
+  });
   it("should register the six task tools and the ui://beads-ui/board resource as text/html;profile=mcp-app", async () => {
     const names = (await app.client.listTools()).tools.map((tool) => tool.name);
     expect(names).toEqual(expect.arrayContaining([...TASK_TOOLS, DRAFT_TOOL]));
@@ -67,15 +78,21 @@ describe("the server over stdio (T-4.1)", () => {
     expect(textOf(await app.client.callTool({ name: "beads_show", arguments: { id } }))).toContain(
       `${id} [in_progress] P1 Made over MCP`,
     );
-    const closed = await app.client.callTool({ name: "beads_close", arguments: { id } });
+    const closed = await app.client.callTool({
+      name: "beads_close",
+      arguments: { id, reason: "done: test" },
+    });
     expect(closed.isError, textOf(closed)).toBeFalsy();
-    expect((await world.store.show(id)).status).toBe("closed");
+    expect(await world.store.show(id)).toMatchObject({
+      status: "closed",
+      close_reason: "done: test",
+    });
   });
 
   it("should answer a write the store refuses as an error naming the refusal, and write nothing", async () => {
     const result = await app.client.callTool({
       name: "beads_close",
-      arguments: { id: "mcp-nope" },
+      arguments: { id: "mcp-nope", reason: "done: test" },
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/^beads_close: /);
@@ -103,7 +120,7 @@ describe("a host that does not advertise io.modelcontextprotocol/ui (T-4.1)", ()
       await text.client.callTool({ name: "beads_show", arguments: { id } }),
       await text.client.callTool({ name: "beads_update_status", arguments: { id, to: "open" } }),
       await text.client.callTool({ name: "beads_create", arguments: { title: "Text made" } }),
-      await text.client.callTool({ name: "beads_close", arguments: { id } }),
+      await text.client.callTool({ name: "beads_close", arguments: { id, reason: "done: test" } }),
       await text.client.callTool({ name: DRAFT_TOOL, arguments: { repo, task: id, text: "Hi" } }),
     ];
     for (const result of results) {

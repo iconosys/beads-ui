@@ -20,6 +20,7 @@ const SHAPES = {
     ((args[0] === "status" || args[0] === "confirm") && args.length >= 2),
   "prompt-injection": () => (flag("--target") ?? "").startsWith("session:") && flag("--key") && flag("--text-file"),
   "mod-submit": () => flag("--session") && flag("--text-file"),
+  "hosted-status": () => args.length === 2 && args[0] === "snapshot" && args[1] === "--json",
   liveness: () => args[0] === "status" && has("--json") && /^[^@\s]+@[^@\s]+$/.test(flag("--session") ?? ""),
   wake: () => args.length === 1,
 };

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="wireframe.css"><title>Wireframe: feed</title></head>
+<body><div class="app">
+<div class="region" data-label="1 Top bar"><div class="row"><span class="box">Profile: Focus ▾</span><span class="chip">Filter: myproject, P0-P1 ✕</span><span class="box grow">🔍 Search</span></div></div>
+<div class="region" data-label="2 Counts strip (tap to filter)"><div class="row"><span class="chip">Decisions 5</span><span class="chip">Blockers 2</span><span class="chip">Questions 3</span></div></div>
+<div class="region" data-label="3 New-items pill (only when items arrived above)"><div class="row" style="justify-content:center"><span class="chip">↑ 2 new items</span></div></div>
+<div class="region" data-label="4 Card rows">
+<div class="card"><div class="kind"><span class="icon">D</span>P0</div><div class="grow"><div class="title">Choose the retry policy for the nightly sync job in session-1</div><div class="muted">myproject</div><div class="muted">Reason: waiting on your decision for 2 days</div><div class="swipe">← swipe left reveals: [Bury] [Snooze]</div></div><div class="rec"><div>Rec: B, backoff</div><span class="btn">Approve</span></div></div>
+<div class="card"><div class="kind"><span class="icon">B</span>P1</div><div class="grow"><div class="title">Deploy blocked: credentials for example.com expired</div><div class="muted">myproject</div><div class="muted">Reason: blocks 3 other items</div></div></div>
+<div class="card"><div class="kind"><span class="icon">Q</span>P2</div><div class="grow"><div class="title">Which release notes format should the changelog use for the next version of the app</div><div class="muted">otherproject</div><div class="muted">Reason: asked by session-2 this morning</div></div></div>
+<div class="card"><div class="kind"><span class="icon">D</span>P1</div><div class="grow"><div class="title">Pick the storage layout for exported reports</div><div class="muted">myproject</div><div class="muted">Reason: due in 3 days</div></div><div class="rec"><div>Rec: A, flat files</div><span class="btn">Approve</span></div></div>
+</div>
+<div class="region" data-label="5 Focus fold"><div class="row" style="justify-content:center"><span class="box">18 more, buried by focus ▾ (opens the rest in place)</span></div></div>
+<div class="tabs" data-label="6 Bottom tabs"><span class="on">Feed</span><span>Reviewed</span><span>Goals</span><span>Settings</span></div>
+</div></body></html>

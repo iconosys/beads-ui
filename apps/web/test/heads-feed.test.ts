@@ -1,15 +1,14 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { clauses } from "@tailnet-app-kit/core/vitest-reporter";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CLOSE_GRACE_MS, type RunningServer, startServer } from "../server/server.ts";
-import { type HostEnv, hostConfig, hostEnv, signIn } from "./auth-env.ts";
+import { type HostEnv, hostConfig, hostEnv } from "./auth-env.ts";
+import { exec } from "./exec.ts";
 import { type RepoStore, repoStore, type ScriptedBd, scriptedBd, shQuote } from "./host-stores.ts";
-
-const exec = promisify(execFile);
 
 /** The poll interval the suites configure: short, so a test waits seconds, not the default. */
 const INTERVAL_MS = 1_000;
@@ -28,13 +27,13 @@ interface Stream {
   close(): void;
 }
 
-async function openStream(server: RunningServer, cookie: string): Promise<Stream> {
+async function openStream(server: RunningServer): Promise<Stream> {
   const abort = new AbortController();
   const response = await fetch(new URL("/api/events", server.url), {
-    headers: { cookie },
     signal: abort.signal,
   });
   expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toMatch(/^text\/event-stream/);
   const events: Event[] = [];
   const waiters = new Set<() => void>();
   void (async () => {
@@ -127,7 +126,6 @@ interface Host {
   fail: string;
   bd: ScriptedBd;
   server: RunningServer;
-  cookie: string;
   /** The bd calls logged since `from` lines. */
   calls(from: number): Promise<string[]>;
   remove(): Promise<void>;
@@ -204,7 +202,6 @@ async function twoStores(server?: number): Promise<Host> {
     bdEnv: { ...bd.env, HOME: home },
     feedIntervalMs: INTERVAL_MS,
   });
-  const cookie = await signIn(running);
   return {
     root,
     env,
@@ -213,7 +210,6 @@ async function twoStores(server?: number): Promise<Host> {
     fail,
     bd,
     server: running,
-    cookie,
     async calls(from) {
       return (await readFile(log, "utf8")).split("\n").filter(Boolean).slice(from);
     },
@@ -282,12 +278,12 @@ describe.skipIf(!hasDolt)("the change feed on a Dolt sql-server", () => {
   });
 
   it("should read both stores' heads in one query, re-read only the store that moved and push one event within the interval", async () => {
-    const stream = await openStream(host.server, host.cookie);
+    const stream = await openStream(host.server);
     try {
       await settled(host, stream);
       const [a, b] = host.stores;
       if (a === undefined || b === undefined) throw new Error("two stores");
-      await fetch(new URL("/api/board", host.server.url), { headers: { cookie: host.cookie } });
+      await fetch(new URL("/api/board", host.server.url));
       const from = await logged(host);
       const seen = stream.events.length;
       await a.create("moved by another actor");
@@ -322,7 +318,7 @@ describe("the change feed on embedded stores", () => {
   });
 
   it("should push one event naming only the store whose head moved and re-read that store alone", async () => {
-    const stream = await openStream(host.server, host.cookie);
+    const stream = await openStream(host.server);
     try {
       await settled(host, stream);
       const [a, b] = host.stores;
@@ -341,15 +337,12 @@ describe("the change feed on embedded stores", () => {
   }, 120_000);
 
   it("should serve a store's board from the read the feed kept while its head has not moved", async () => {
-    const stream = await openStream(host.server, host.cookie);
+    const stream = await openStream(host.server);
     try {
       await settled(host, stream);
       const [a] = host.stores;
       if (a === undefined) throw new Error("a store");
-      const read = () =>
-        fetch(new URL("/api/board?store=feeda", host.server.url), {
-          headers: { cookie: host.cookie },
-        });
+      const read = () => fetch(new URL("/api/board?store=feeda", host.server.url));
       expect((await read()).status).toBe(200);
       const from = await logged(host);
       expect((await read()).status).toBe(200);
@@ -371,14 +364,15 @@ describe("the change feed on embedded stores", () => {
     expect(calls.filter((line) => / (vc|sql) /.test(line))).toEqual([]);
   }, 60_000);
 
-  it("should keep the last state with a stale stamp, retry with a doubling wait and report no change while the heads cannot be read", async () => {
-    const stream = await openStream(host.server, host.cookie);
+  it("should keep the last state with a stale stamp, retry with a doubling wait and report no change while the heads cannot be read", {
+    ...clauses("WA-16"),
+    timeout: 120_000,
+  }, async () => {
+    const stream = await openStream(host.server);
     try {
       await settled(host, stream);
       const seen = stream.events.length;
-      const board = await (
-        await fetch(new URL("/api/board", host.server.url), { headers: { cookie: host.cookie } })
-      ).json();
+      const board = await (await fetch(new URL("/api/board", host.server.url))).json();
       await writeFile(host.fail, "");
       const first = await stream.next("stale", seen, 30_000);
       const second = await stream.next("stale", stream.events.indexOf(first) + 1, 30_000);
@@ -388,9 +382,7 @@ describe("the change feed on embedded stores", () => {
       expect(second.at - first.at).toBeGreaterThanOrEqual((first.data.retryInMs as number) - 100);
       expect(stream.events.slice(seen).map((event) => event.type)).not.toContain("change");
       expect(host.server.feed.status().stale?.since).toBe(first.data.since);
-      const during = await (
-        await fetch(new URL("/api/board", host.server.url), { headers: { cookie: host.cookie } })
-      ).json();
+      const during = await (await fetch(new URL("/api/board", host.server.url))).json();
       expect(during.issues).toEqual(board.issues);
 
       await rm(host.fail);
@@ -401,7 +393,7 @@ describe("the change feed on embedded stores", () => {
     } finally {
       stream.close();
     }
-  }, 120_000);
+  });
 });
 
 describe("stopping the server while a page holds a stream", () => {
@@ -416,7 +408,7 @@ describe("stopping the server while a page holds a stream", () => {
   });
 
   it("should refuse the stream a browser reopens as the stop begins, so the stop does not wait out its connection", async () => {
-    const stream = await openStream(host.server, host.cookie);
+    const stream = await openStream(host.server);
     await settled(host, stream);
     await writeFile(`${host.fail}.slow`, "");
     const from = await logged(host);
@@ -425,9 +417,7 @@ describe("stopping the server while a page holds a stream", () => {
     }
     const started = Date.now();
     const stopping = host.server.close();
-    const reopened = await fetch(new URL("/api/events", host.server.url), {
-      headers: { cookie: host.cookie },
-    });
+    const reopened = await fetch(new URL("/api/events", host.server.url));
     expect(reopened.status).toBe(503);
     await reopened.arrayBuffer();
     await stopping;

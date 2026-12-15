@@ -7,6 +7,7 @@ import {
   rapidNavigation,
   UnsupportedShape,
 } from "@sergeiwallace/frontend-test-harness";
+import { budget } from "../budget.ts";
 import { lockedCalls } from "./faults.ts";
 import { screens } from "./screens/index.ts";
 
@@ -14,21 +15,28 @@ import { screens } from "./screens/index.ts";
 export const TABS: readonly { screen: string; label: string }[] = [
   { screen: "board", label: "Board" },
   { screen: "backlog", label: "Backlog" },
+  { screen: "sprints", label: "Sprints" },
   { screen: "roadmap", label: "Roadmap" },
   { screen: "analytics", label: "Analytics" },
-  { screen: "sessions", label: "Sessions" },
   { screen: "review", label: "Review" },
-  { screen: "sprints", label: "Sprints" },
   { screen: "queue", label: "Queue" },
+  { screen: "sessions", label: "Sessions" },
 ];
 
 export const navLink = (label: string) => (page: Page) =>
-  page.getByRole("navigation").first().getByRole("link", { name: label, exact: true });
+  page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: label, exact: true });
+
+export async function showViews(page: Page): Promise<void> {
+  if (await page.getByRole("navigation", { name: "Views" }).isVisible()) return;
+  await page.getByRole("button", { name: "Toggle Sidebar" }).click();
+  await page.getByRole("navigation", { name: "Views" }).waitFor();
+}
 
 /** Opens a nav tab and waits for its screen's terminal state. */
 export async function openTab(page: Page, screen: string): Promise<void> {
   const tab = TABS.find((entry) => entry.screen === screen);
   if (tab === undefined) throw new Error(`no nav tab for ${screen}`);
+  await showViews(page);
   await navLink(tab.label)(page).click();
   await screens.get(screen).ready(page);
 }
@@ -37,14 +45,15 @@ export async function openTab(page: Page, screen: string): Promise<void> {
 async function openMoveMenu(page: Page) {
   const column = page.locator('.app-main section.bu-column[data-status="open"]');
   await column
-    .getByRole("button", { name: /^Move .+ to$/ })
+    .getByRole("button", { name: /^Move to, .+$/ })
     .first()
     .click();
   return page.getByRole("menu");
 }
 
 /** Moves the first open card to in_progress through its Move menu; resolves on the write's reply. */
-async function moveFirstCard(page: Page, timeout = 30_000) {
+async function moveFirstCard(page: Page, ms = 30_000) {
+  const timeout = budget(ms);
   const menu = await openMoveMenu(page);
   const reply = page
     .waitForResponse(
@@ -59,7 +68,8 @@ async function moveFirstCard(page: Page, timeout = 30_000) {
 }
 
 /** The user-visible notice of a failure: an alert, a toast or the stale banner, or none. */
-async function notice(page: Page, timeout = 10_000): Promise<string | undefined> {
+async function notice(page: Page, ms = 10_000): Promise<string | undefined> {
+  const timeout = budget(ms);
   const shown = page.locator("[role=alert], .app-stale, .bu-toast").first();
   return shown
     .waitFor({ timeout })
@@ -161,21 +171,6 @@ export const journeys: readonly Journey[] = [
       });
     },
   },
-  {
-    id: "sign-out",
-    goal: "Sign out from the header and land on the sign-in page",
-    screens: ["board", "signed-out"],
-    mutability: "mutating",
-    tags: ["smoke"],
-    async run({ go, step, page }) {
-      await go("board");
-      await step("press Sign out", async () => {
-        await page.getByRole("button", { name: "Sign out" }).click();
-        await screens.get("signed-out").ready(page);
-      });
-    },
-  },
-
   fault(
     "feed-drop",
     "Lose the live feed and see the stale banner, then see it clear on reconnect",
@@ -188,7 +183,7 @@ export const journeys: readonly Journey[] = [
         await end();
         await page
           .locator(".app-stale")
-          .waitFor({ state: "hidden", timeout: 60_000 })
+          .waitFor({ state: "hidden", timeout: budget(60_000) })
           .catch(() => undefined);
       });
       observe({
@@ -223,34 +218,6 @@ export const journeys: readonly Journey[] = [
         notice: shown,
         spinnerAfterFault: await busy(page),
         recovered: back,
-      });
-    },
-  ),
-  fault(
-    "session-expiry",
-    "Lose the session with the palette open and see the expiry named",
-    "session-expiry",
-    async ({ go, step, page, inject, observe }) => {
-      await go("board");
-      await step("open the palette and type", async () => {
-        await page.keyboard.press("Control+k");
-        await page.getByRole("combobox", { name: "Type a command" }).fill("move");
-      });
-      await inject("session-expiry");
-      const reply = await moveFirstCard(page, 10_000).catch(() => undefined);
-      const shown = await notice(page);
-      observe({
-        fault: "session-expiry",
-        writes: {
-          intended: 0,
-          applied: reply?.ok() ? 1 : 0,
-          source: "status POST after the session ended",
-        },
-        notice: shown,
-        spinnerAfterFault: await busy(page),
-        recovered:
-          (await page.getByRole("heading", { name: "Sign in to beads-ui" }).count()) > 0 ||
-          shown !== undefined,
       });
     },
   ),
@@ -409,7 +376,7 @@ export const journeys: readonly Journey[] = [
         .locator(
           `.app-main section.bu-column[data-status="in_progress"] li.bu-card[data-card-id="${moved}"]`,
         )
-        .waitFor({ timeout: 30_000 })
+        .waitFor({ timeout: budget(30_000) })
         .then(
           () => true,
           () => false,

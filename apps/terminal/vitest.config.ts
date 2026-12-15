@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
-import { testJobs } from "../../scripts/test-jobs.mjs";
+import { configDefaults, defineConfig } from "vitest/config";
+import { PR_SCOPE, testJobs, testScope } from "../../scripts/test-jobs.mjs";
 
 const coreSrc = fileURLToPath(new URL("../../plugins/beads-ui/core/src/", import.meta.url));
 
@@ -15,5 +15,9 @@ export default defineConfig({
     maxWorkers: testJobs(),
     fsModuleCachePath: fileURLToPath(new URL("node_modules/.vitest-cache/", import.meta.url)),
     include: ["test/**/*.test.ts"],
+    exclude:
+      testScope() === PR_SCOPE
+        ? [...configDefaults.exclude, "test/launch*.test.ts", "test/companion-self-cleanup.test.ts"]
+        : configDefaults.exclude,
   },
 });

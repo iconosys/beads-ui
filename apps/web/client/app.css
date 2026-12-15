@@ -6,61 +6,12 @@ body {
   font-family: var(--bu-font);
 }
 
-.app-bar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  padding: 0.5rem 0.75rem;
-  background: var(--bu-surface-header);
-  border-bottom: 1px solid var(--bu-border);
+.app-main {
+  min-inline-size: 0;
 }
 
 .app-store {
   font-weight: 600;
-}
-
-.app-nav {
-  display: flex;
-  gap: 0.25rem;
-  max-width: 100%;
-  overflow-x: auto;
-}
-
-.app-nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--bu-target);
-  padding: 0 0.6rem;
-  border-radius: calc(var(--bu-radius) - 2px);
-  color: var(--bu-text-dim);
-  text-decoration: none;
-}
-
-.app-nav a[aria-current="page"] {
-  color: var(--bu-text-default);
-  background: var(--bu-surface-hover);
-}
-
-.app-stale {
-  font-size: 0.8rem;
-  color: var(--bu-text-dim);
-}
-
-.app-stamp {
-  margin-left: auto;
-  font-size: 0.8rem;
-  color: var(--bu-text-dim);
-}
-
-.app-palette kbd {
-  margin-left: 0.4rem;
-  font-family: var(--bu-mono);
-  font-size: 0.75rem;
-  color: var(--bu-text-dim);
 }
 
 .app-error,
@@ -78,8 +29,11 @@ body {
   color: var(--bu-warning);
 }
 
-@media (max-width: 480px) {
-  .app-stamp {
-    display: none;
-  }
+.app-review-loading {
+  display: grid;
+  gap: 0.25rem;
+  padding: 1rem;
+  border: 1px solid var(--bu-border);
+  border-radius: var(--bu-radius);
+  background: var(--bu-surface-card);
 }

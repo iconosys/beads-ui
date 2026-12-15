@@ -86,7 +86,10 @@ describe.each([
       `${id} [in_progress] P1 Fixture task from ${label}`,
     );
 
-    const closed = await conn.client.callTool({ name: "beads_close", arguments: { id } });
+    const closed = await conn.client.callTool({
+      name: "beads_close",
+      arguments: { id, reason: "done: test" },
+    });
     expect(closed.isError, textOf(closed)).toBeFalsy();
 
     const owner = `portable-${label}-owner`;

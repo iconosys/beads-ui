@@ -62,8 +62,8 @@ repos:
         pass_filenames: false
         always_run: true
       - id: npm-test
-        name: npm test (Vitest, then the mod's tests file by file)
-        entry: node scripts/test-hook.mjs npm test
+        name: npm run test:commit (Vitest and the script tests; the mod's loop runs at pre-push)
+        entry: node scripts/test-hook.mjs npm run test:commit
         language: system
         pass_filenames: false
         always_run: true
@@ -86,12 +86,6 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
-      - id: plugin-test
-        name: claude plugin test plugins/beads-ui, file by file (the mod's tests and the import probe)
-        entry: node scripts/test-hook.mjs node scripts/plugin-test.mjs plugins/beads-ui
-        language: system
-        pass_filenames: false
-        always_run: true
 
       - id: plugin-version
         name: plugin version is above main's when shipped plugin files changed
@@ -101,10 +95,35 @@ repos:
         pass_filenames: false
         always_run: true
       - id: test-gate
-        name: test gate (mise-aware, tech-stack auto-detect)
-        entry: test-gate
+        name: test gate (mise-aware, tech-stack auto-detect), every Vitest suite with no scope
+        entry: env -u BEADS_UI_TEST_SCOPE test-gate
         language: system
         stages: [pre-push]
+        pass_filenames: false
+        always_run: false
+        exclude: '^(\.claude/|\.copier-answers\.yml$|\.github/actionlint\.yaml$|setup\.sh$|docs/prompts/|docs/adr/template/|docs/procedures/comment-ratchet\.md$|scripts/(comment_ratchet|check_ruff_version_sync)\.py$)'
+      - id: mod-and-script-tests
+        name: the mod's claude plugin test loop and the script tests, with no scope
+        entry: env -u BEADS_UI_TEST_SCOPE npm run test:push
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: false
+        exclude: '^(\.claude/|\.copier-answers\.yml$|\.github/actionlint\.yaml$|setup\.sh$|docs/prompts/|docs/adr/template/|docs/procedures/comment-ratchet\.md$|scripts/(comment_ratchet|check_ruff_version_sync)\.py$)'
+      - id: e2e
+        name: npm run test:e2e (the web app's Playwright suites, in full)
+        entry: npm run test:e2e
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: false
+        files: '^(?!(apps/web|packages/[^/]+)/test/.+\.test\.tsx?$)(apps/web/|packages/|plugins/beads-ui/core/|package\.json$|package-lock\.json$|tsconfig\.base\.json$|turbo\.json$|scripts/test-jobs\.mjs$|\.pre-commit-config\.yaml$)'
+        exclude: '^(\.claude/|\.copier-answers\.yml$|\.github/actionlint\.yaml$|setup\.sh$|docs/prompts/|docs/adr/template/|docs/procedures/comment-ratchet\.md$|scripts/(comment_ratchet|check_ruff_version_sync)\.py$)'
+      - id: post-merge-deps
+        name: reinstall with npm ci when a merge changed package-lock.json
+        entry: node scripts/post-merge-deps.mjs
+        language: system
+        stages: [post-merge]
         pass_filenames: false
         always_run: true
       - id: bd-precommit-validate
@@ -115,7 +134,7 @@ repos:
         always_run: true
       - id: bd-blocked-comment
         name: every blocked Beads issue carries its transition comment
-        entry: bash -c 'bd-blocked-check --current-repo --stage; rc=$?; if [ "$rc" -eq 2 ]; then exit 0; fi; exit "$rc"'
+        entry: bash -c 'if [ ! -d .beads ]; then exit 0; fi; bd-blocked-check --current-repo --stage; rc=$?; if [ "$rc" -eq 2 ]; then echo "bd-blocked-comment (.beads store exists but could not be read, exit 2)" >&2; fi; exit "$rc"'
         language: system
         stages: [pre-commit]
         pass_filenames: false

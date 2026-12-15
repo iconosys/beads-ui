@@ -11,6 +11,7 @@ import {
   reviewArgv,
   showItemArgv,
 } from "@beads-ui/core";
+import type { OpenStore } from "./registry.ts";
 import { type ApiContext, type ApiReply, type ApiRequest, failure, invalid } from "./routes.ts";
 
 /** One held command's run: its exit code (null for a timeout or a signal) and its output. */
@@ -74,6 +75,15 @@ async function real(path: string): Promise<string> {
   }
 }
 
+export async function heldOwner(
+  item: Pick<ReviewItem, "store">,
+  open: readonly OpenStore[],
+): Promise<OpenStore | undefined> {
+  const itemStore = await real(item.store);
+  for (const store of open) if ((await real(store.path)) === itemStore) return store;
+  return undefined;
+}
+
 /** A read of the detail that failed, named by the command and the store it read. */
 export interface HeldReadError {
   source: string;
@@ -130,11 +140,7 @@ export async function heldItemRoute(request: ApiRequest, context: ApiContext): P
       message: `${path} is not a held item the review command lists on this host`,
     });
   }
-  const open = await context.stores.open();
-  const itemStore = await real(item.store);
-  const owning = [];
-  for (const store of open) if ((await real(store.path)) === itemStore) owning.push(store);
-  const [store] = owning;
+  const store = await heldOwner(item, await context.stores.open());
   if (store === undefined) {
     return failure({
       kind: "forbidden",

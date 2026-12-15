@@ -7,7 +7,7 @@ export interface OptionCardProps {
   chosen?: string | undefined;
   /** Gives the card keyboard focus when it is drawn. */
   autoFocus?: boolean;
-  onChoose(option: OptionChoice): void;
+  onChoose(option: OptionChoice, quick?: boolean): void;
 }
 
 const isTextField = (target: EventTarget | null): boolean => {
@@ -38,13 +38,13 @@ export function OptionCard({ card, chosen, autoFocus = false, onChoose }: Option
       return;
     }
     let option: OptionChoice | undefined;
-    if (event.key === "Enter") option = card.options[highlight];
+    if (event.key === "Enter" || event.key === " ") option = card.options[highlight];
     else if (/^[1-9]$/.test(event.key)) {
       option = card.options.find((one) => one.number === Number(event.key));
     }
     if (option === undefined) return;
     event.preventDefault();
-    onChoose(option);
+    onChoose(option, event.key !== " ");
   };
 
   const titleId = `option-card-${card.anchor}`;
@@ -73,7 +73,10 @@ export function OptionCard({ card, chosen, autoFocus = false, onChoose }: Option
               data-option={option.key}
               data-recommended={option.recommended ? "true" : undefined}
               tabIndex={-1}
-              onClick={() => onChoose(option)}
+              onClick={() => {
+                setHighlight(index);
+                onChoose(option);
+              }}
             >
               {option.number !== undefined && <kbd>{option.number}</kbd>} ({option.key}){" "}
               {option.label}

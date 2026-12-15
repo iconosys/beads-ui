@@ -1,0 +1,5 @@
+demo  revision akjb2egt  3 tasks
+  ◦ P1 demo-8vp Write the release notes
+> ◦ P2 demo-7ym Triage inbound requests
+  ◦ P2 demo-8zu Fix the flaky parser test
+up/down move, enter opens actions, escape closes

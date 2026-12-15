@@ -1,0 +1,14 @@
+ Error: The store moved from revision 6mefpk14 to jc8j036v. Nothing was written.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ Close demo-qi7. A close needs a reason in the form "<class>: <text>". Valid classes are done, superseded,
+ duplicate, stale, rejected.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+done: shipped in the release
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ enter submit  shift+enter/ctrl+j newline  escape/ctrl+c cancel  ctrl+g external editor
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { filterAllowed, isAllowed } from "../server/allowlist.ts";
 import { ROUTES, type Route } from "../server/routes.ts";
 import { startServer } from "../server/server.ts";
-import { type HostEnv, hostConfig, hostEnv, repoName, runCli, send, signIn } from "./auth-env.ts";
+import { type HostEnv, hostConfig, hostEnv, repoName, runCli, send } from "./auth-env.ts";
 import { createStore, slowBd, type TestStore } from "./store.ts";
 
 const UNLISTED = "private-notes";
@@ -106,8 +106,7 @@ describe("opening stores", () => {
     await env.write(listing([repoName(store.dir)]));
     const server = await start();
     expect(server.storeClosed).toBeUndefined();
-    const cookie = await signIn(server);
-    expect((await send(server, "/api/board", { headers: { cookie } })).status).toBe(200);
+    expect((await send(server, "/api/board")).status).toBe(200);
   });
 
   it("should run no bd command against a store whose repository is not listed, and not name it", async () => {
@@ -116,8 +115,7 @@ describe("opening stores", () => {
     cleanup.push(watched.remove);
     const server = await start({ bdEnv: watched.env });
     expect(server.storeClosed).toContain("not on [hosts] allow_repos");
-    const cookie = await signIn(server);
-    const board = await send(server, "/api/board", { headers: { cookie } });
+    const board = await send(server, "/api/board");
     expect(board.status).toBe(503);
     expect(board.json()).toMatchObject({
       error: { kind: "store-closed", source: "[hosts] allow_repos" },
@@ -126,7 +124,7 @@ describe("opening stores", () => {
     expect(await reached(watched.marker)).toBe(false);
 
     await env.write(listing([repoName(store.dir)]));
-    expect((await send(server, "/api/board", { headers: { cookie } })).status).toBe(200);
+    expect((await send(server, "/api/board")).status).toBe(200);
     expect(await reached(watched.marker)).toBe(true);
   });
 
@@ -134,13 +132,12 @@ describe("opening stores", () => {
     await env.write(listing(undefined));
     const server = await start();
     expect(server.storeClosed).toContain("[hosts] allow_repos is missing");
-    const cookie = await signIn(server);
-    const board = await send(server, "/api/board", { headers: { cookie } });
+    const board = await send(server, "/api/board");
     expect(board.status).toBe(503);
     expect(board.json()).toMatchObject({
       error: { message: expect.stringContaining("[hosts] allow_repos is missing") },
     });
-    const health = await send(server, "/api/health", { headers: { cookie } });
+    const health = await send(server, "/api/health");
     expect(health.json()).toMatchObject({ allowlist: { readable: false } });
   });
 
@@ -150,16 +147,14 @@ describe("opening stores", () => {
     );
     const server = await start();
     expect(server.storeClosed).toContain("must be a list of repository names");
-    const cookie = await signIn(server);
-    expect((await send(server, "/api/board", { headers: { cookie } })).status).toBe(503);
+    expect((await send(server, "/api/board")).status).toBe(503);
   });
 
   it("should close the store when the allowlist file stops parsing", async () => {
     await env.write(listing([repoName(store.dir)]));
     const server = await start();
-    const cookie = await signIn(server);
     await env.write(`${listing([repoName(store.dir)])}\nthis is not toml\n`);
-    const board = await send(server, "/api/board", { headers: { cookie } });
+    const board = await send(server, "/api/board");
     expect(board.status).toBe(503);
     expect(board.json()).toMatchObject({
       error: { message: expect.stringContaining("cannot be read") },
@@ -178,16 +173,15 @@ describe("queue rows", () => {
         { id: "unattributed" },
       ],
     });
-    const cookie = await signIn(server);
-    const queue = await send(server, "/api/probe/queue", { headers: { cookie } });
+    const queue = await send(server, "/api/probe/queue");
     expect(queue.json()).toEqual({ rows: [{ id: "kept", repo: listed }] });
     expect(queue.text).not.toContain(UNLISTED);
-    const health = await send(server, "/api/health", { headers: { cookie } });
+    const health = await send(server, "/api/health");
     expect(health.json()).toMatchObject({
       hidden: 2,
       lines: ["2 rows from repositories not on this host's allowlist are hidden"],
     });
-    const board = await send(server, "/api/board", { headers: { cookie } });
+    const board = await send(server, "/api/board");
     expect(board.json()).toMatchObject({
       health: ["2 rows from repositories not on this host's allowlist are hidden"],
     });
@@ -203,16 +197,15 @@ describe("queue rows", () => {
         { id: "dropped", repo: UNLISTED },
       ],
     });
-    const cookie = await signIn(server);
-    await send(server, "/api/probe/queue", { headers: { cookie } });
-    expect((await send(server, "/api/health", { headers: { cookie } })).json()).toMatchObject({
+    await send(server, "/api/probe/queue");
+    expect((await send(server, "/api/health")).json()).toMatchObject({
       hidden: 1,
     });
 
     await env.write(listing(undefined));
-    const queue = await send(server, "/api/probe/queue", { headers: { cookie } });
+    const queue = await send(server, "/api/probe/queue");
     expect(queue.json()).toEqual({ rows: [] });
-    const health = await send(server, "/api/health", { headers: { cookie } });
+    const health = await send(server, "/api/health");
     expect(health.json()).toMatchObject({
       hidden: 0,
       lines: [expect.stringContaining("the allowlist is unreadable")],
@@ -223,8 +216,7 @@ describe("queue rows", () => {
   it("should return no queue row while the allowlist is unreadable", async () => {
     await env.write(listing(undefined));
     const server = await start({ rows: [{ id: "kept", repo: repoName(store.dir) }] });
-    const cookie = await signIn(server);
-    const queue = await send(server, "/api/probe/queue", { headers: { cookie } });
+    const queue = await send(server, "/api/probe/queue");
     expect(queue.json()).toEqual({ rows: [] });
   });
 });
@@ -235,12 +227,10 @@ describe("dispatch targets and receiver bodies", () => {
   it("should refuse a dispatch whose task repository is not on the target host's published allowlist", async () => {
     await env.write(listing([repoName(store.dir)], PUBLISHED));
     const server = await start();
-    const cookie = await signIn(server);
     const dispatch = (host: string, repo: string) =>
       send(server, "/api/probe/dispatch", {
         method: "POST",
         headers: {
-          cookie,
           "content-type": "application/json",
           "x-beads-ui": "1",
           "sec-fetch-site": "same-origin",

@@ -1,10 +1,14 @@
+import { createHash } from "node:crypto";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
+import { promisify } from "node:util";
+import { constants, gzip } from "node:zlib";
+import { enforceSecurityHeaders, memberHandler } from "@tailnet-app-kit/core/member";
 import { StoreClosed } from "./allowlist.ts";
 import { type AuthLayer, type Caller, routeClass } from "./auth.ts";
-import { applyContentSecurityPolicy } from "./csp.ts";
+import { declarationPath } from "./declaration.ts";
 import { EVENTS_PATH, HEARTBEAT_MS, openEvents } from "./events.ts";
-import { healthy, mountedPath, sendHealth, setMemberHeaders } from "./portal.ts";
-import { type ApiContext, failure, matchRoute, ROUTES, type Route } from "./routes.ts";
+import { BUILD_HEADER, HEALTH_PATH, healthy, mountedPath } from "./portal.ts";
+import { type ApiContext, failure, isObject, matchRoute, ROUTES, type Route } from "./routes.ts";
 import { serveClient } from "./static.ts";
 
 /** The most a request body may hold; every API body is a few fields of JSON. */
@@ -12,12 +16,14 @@ export const MAX_BODY_BYTES = 64 * 1024;
 
 export interface AppOptions {
   context: ApiContext;
+  build?: string;
+  port?: number;
+  candidate?: boolean;
   /** The authentication layer: every request passes it before any route or file. */
   auth: AuthLayer;
   /** The built client (`dist/client`); every path outside `/api/` is served from it. */
   clientDir: string;
   routes?: readonly Route[];
-  /** How often an open event stream re-checks its session; HEARTBEAT_MS unless a test sets it. */
   heartbeatMs?: number;
   /** The path the app is mounted under, `/beads/` behind app-portal; `/` by default. */
   basePath?: string;
@@ -31,6 +37,54 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
     "content-length": Buffer.byteLength(text),
   });
   response.end(text);
+}
+
+const compress = promisify(gzip);
+
+function acceptsGzip(header: string | undefined): boolean {
+  const codings = new Map(
+    (header ?? "").split(",").map((value) => {
+      const [coding, ...parameters] = value.trim().toLowerCase().split(";");
+      const weight = parameters.map((part) => part.trim()).find((part) => part.startsWith("q="));
+      return [coding?.trim(), weight === undefined ? 1 : Number(weight.slice(2))];
+    }),
+  );
+  const quality = codings.get("gzip") ?? codings.get("*") ?? 0;
+  return quality > 0 && quality <= 1;
+}
+
+async function sendReadJson(
+  request: IncomingMessage,
+  response: ServerResponse,
+  body: Record<string, unknown>,
+): Promise<void> {
+  const { asOf, ...data } = body;
+  const json = JSON.stringify(data);
+  const tag = `"${createHash("sha256").update(json).digest("hex")}"`;
+  const headers = {
+    etag: `W/${tag}`,
+    vary: "Accept-Encoding",
+  };
+  const validators = request.headers["if-none-match"]?.split(",").map((value) => value.trim());
+  if (validators?.some((value) => value === "*" || value.replace(/^W\//, "") === tag)) {
+    response.writeHead(304, headers).end();
+    return;
+  }
+  const text =
+    typeof asOf === "string" && json !== "{}"
+      ? `{"asOf":${JSON.stringify(asOf)},${json.slice(1)}`
+      : JSON.stringify(body);
+  const gzipAccepted = acceptsGzip(request.headers["accept-encoding"]);
+  const bytes = gzipAccepted
+    ? await compress(text, { level: constants.Z_BEST_SPEED })
+    : Buffer.from(text);
+  response.writeHead(200, {
+    ...headers,
+    "content-type": "application/json; charset=utf-8",
+    "content-length": bytes.byteLength,
+    ...(gzipAccepted ? { "content-encoding": "gzip" } : {}),
+  });
+  response.end(bytes);
 }
 
 /**
@@ -150,6 +204,15 @@ async function handleApi(
     response.end(bytes);
     return;
   }
+  if (
+    match.route.method === "GET" &&
+    (pathname === "/api/board" || pathname === "/api/review") &&
+    reply.status === 200 &&
+    isObject(reply.body)
+  ) {
+    await sendReadJson(request, response, reply.body);
+    return;
+  }
   sendJson(response, reply.status, reply.body);
 }
 
@@ -175,36 +238,16 @@ export function createApp(options: AppOptions): App {
   const streams = new Set<() => void>();
   let closing = false;
   const serve = async (request: IncomingMessage, response: ServerResponse) => {
-    setMemberHeaders(response);
-    applyContentSecurityPolicy(response);
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    url.pathname = mountedPath(url.pathname, basePath);
     const caller = await options.auth.admit(request, response, url);
     if (caller === undefined) return;
-    if (caller.kind === "health") {
-      const context = options.context;
-      const ok = healthy({
-        allowlist: await context.allowlist(),
-        stores: await context.stores.read(),
-        feed: context.feed?.status(),
-      });
-      sendHealth(response, ok, request.method === "HEAD");
-      return;
-    }
     if (url.pathname === EVENTS_PATH && request.method === "GET") {
       if (closing) {
         response.writeHead(503, { connection: "close", "content-length": 0 });
         response.end();
         return;
       }
-      const sessionId = options.auth.sessionIdOf(caller);
-      if (sessionId === undefined) {
-        sendJson(response, 401, { error: { kind: "unauthenticated", message: "not signed in" } });
-        return;
-      }
       await openEvents(response, {
-        auth: options.auth,
-        sessionId,
         heartbeatMs: options.heartbeatMs ?? HEARTBEAT_MS,
         open: streams,
         ...(options.context.feed === undefined ? {} : { feed: options.context.feed }),
@@ -215,20 +258,66 @@ export function createApp(options: AppOptions): App {
     if (isApi) await handleApi(request, response, url, caller, options);
     else await serveClient(request, response, url.pathname, options.clientDir, basePath);
   };
-  const handle: RequestListener = (request, response) => {
-    const done: Promise<void> = serve(request, response)
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        if (response.headersSent) {
-          response.destroy();
-          return;
+  const kitPort = process.env.TAILNET_APP_PORT;
+  process.env.TAILNET_APP_PORT ??= String(options.port ?? 0);
+  let member: ReturnType<typeof memberHandler>;
+  try {
+    member = memberHandler(
+      declarationPath,
+      async (request, response) => {
+        try {
+          await serve(request, response);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (response.headersSent) {
+            response.destroy();
+            return;
+          }
+          const path = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+          if (routeClass(path) === "receiver") sendEmpty(response, 500);
+          else sendJson(response, 500, { error: { kind: "failed", source: "server", message } });
         }
-        const path = mountedPath(
-          new URL(request.url ?? "/", "http://127.0.0.1").pathname,
-          basePath,
-        );
-        if (routeClass(path) === "receiver") sendEmpty(response, 500);
-        else sendJson(response, 500, { error: { kind: "failed", source: "server", message } });
+      },
+      {
+        ...(options.build === undefined ? {} : { revision: options.build }),
+        dependencyChecks: {
+          "beads-store": async () =>
+            healthy({
+              allowlist: await options.context.allowlist(),
+              stores: await options.context.stores.read(),
+              feed: options.context.feed?.status(),
+            }),
+        },
+      },
+    );
+  } finally {
+    if (kitPort === undefined) delete process.env.TAILNET_APP_PORT;
+  }
+  const dispatch = async (request: IncomingMessage, response: ServerResponse) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    const path = mountedPath(url.pathname, basePath);
+    url.pathname = path === "/health" ? HEALTH_PATH : path;
+    request.url = `${url.pathname}${url.search}`;
+    if (options.candidate && (request.method !== "GET" || url.pathname !== HEALTH_PATH)) {
+      enforceSecurityHeaders(response).writeHead(404).end();
+      return;
+    }
+    if (
+      url.pathname === HEALTH_PATH ||
+      url.pathname === "/.well-known/tailnet-app-kit/receipts.json"
+    ) {
+      enforceSecurityHeaders(response);
+      if ((await options.auth.admit(request, response, url)) === undefined) return;
+      if (url.pathname === HEALTH_PATH && options.build !== undefined)
+        response.setHeader(BUILD_HEADER, options.build);
+    }
+    await member(request, response);
+  };
+  const handle: RequestListener = (request, response) => {
+    const done = dispatch(request, response)
+      .catch(() => {
+        if (response.headersSent) response.destroy();
+        else sendEmpty(enforceSecurityHeaders(response), 500);
       })
       .finally(() => handling.delete(done));
     handling.add(done);

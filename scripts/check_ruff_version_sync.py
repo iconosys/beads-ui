@@ -14,12 +14,20 @@ A floor (`ruff>=X`) in pyproject.toml is also treated as a failure even if the
 resolved lockfile version happens to match today: a floor lets `uv lock
 --upgrade` (or a fresh clone with no lockfile) silently drift past the
 pre-commit pin. Only an exact `ruff==X.Y.Z` pin is accepted.
+
+Agreeing pins are necessary but not sufficient (BUG-006): the version actually
+installed in the project venv is a third, independent value, and a pin bump
+does not touch an already-provisioned venv. A venv one minor behind reported
+all-clear for a tree the pinned binary found 1000+ errors in, so
+`check_installed_version` compares the pin against the venv's own ruff.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 
 PRECOMMIT_REV_RE = re.compile(
@@ -27,6 +35,8 @@ PRECOMMIT_REV_RE = re.compile(
 )
 PYPROJECT_PIN_RE = re.compile(r'"ruff==([0-9][0-9A-Za-z.]*)"')
 PYPROJECT_FLOOR_RE = re.compile(r'"ruff(>=|>|~=|<=|<|!=)[0-9]')
+
+_UNSET = "<unset>"
 
 
 def check(root: Path) -> list[str]:
@@ -81,8 +91,111 @@ def check(root: Path) -> list[str]:
     return errors
 
 
+def _main_worktree(root: Path) -> Path | None:
+    """Return the main working tree's root when `root` is a linked worktree."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    common = Path(out.stdout.strip())
+    if not common.is_absolute():
+        common = (root / common).resolve()
+    return common.parent
+
+
+def _venv_ruff(root: Path) -> Path | None:
+    """Locate the project venv's ruff executable without consulting PATH."""
+    exe = "ruff" + (sysconfig.get_config_var("EXE") or "")
+    executable_names = [exe]
+    if sys.platform == "win32":
+        executable_names.append("ruff.cmd")
+    roots = [root]
+    main_tree = _main_worktree(root)
+    if main_tree is not None and main_tree != root:
+        roots.append(main_tree)
+
+    candidates = [
+        r / ".venv" / sub / name
+        for r in roots
+        for sub in ("bin", "Scripts")
+        for name in executable_names
+    ]
+    candidates.extend(
+        Path(sysconfig.get_path("scripts")) / name for name in executable_names
+    )
+
+    return next((c for c in candidates if c.is_file()), None)
+
+
+def _installed_ruff_version(root: Path) -> str | None:
+    ruff = _venv_ruff(root)
+    if ruff is None:
+        return None
+    try:
+        out = subprocess.run(
+            [str(ruff), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    match = re.search(r"([0-9][0-9A-Za-z.]*)", out.stdout)
+    return match.group(1) if match else None
+
+
+def check_installed_version(root: Path, installed: str | None = _UNSET) -> list[str]:
+    """Return errors if the installed ruff disagrees with pyproject.toml's pin."""
+    pyproject_path = root / "pyproject.toml"
+    if not pyproject_path.exists():
+        return []
+
+    pyproject_pin = PYPROJECT_PIN_RE.search(pyproject_path.read_text())
+    if pyproject_pin is None:
+        return []
+
+    pin = pyproject_pin.group(1)
+    if installed is _UNSET:
+        installed = _installed_ruff_version(root)
+
+    if installed is None:
+        return [
+            (
+                f"ruff-version-sync: pyproject.toml pins ruff {pin} but ruff is "
+                "not installed in the project environment -- run `uv sync --dev`. "
+                "Until then `ruff check` resolves to some other binary (or none), "
+                "so the hard gate's verdict says nothing about this repo."
+            )
+        ]
+
+    if installed != pin:
+        return [
+            (
+                f"ruff-version-sync: pyproject.toml pins ruff {pin} but the "
+                f"project environment has ruff {installed} installed -- run "
+                "`uv sync --dev`. A stale venv makes the documented hard gate "
+                "report a different verdict than the pinned pre-commit hook, so "
+                "a green gate proves nothing about whether the commit survives."
+            )
+        ]
+
+    return []
+
+
 def main() -> int:
-    errors = check(Path.cwd())
+    root = Path.cwd()
+    errors = check(root) + check_installed_version(root)
     for error in errors:
         print(error, file=sys.stderr)
     return 1 if errors else 0

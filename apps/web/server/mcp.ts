@@ -264,12 +264,12 @@ async function draftsRoute(_request: ApiRequest, context: ApiContext): Promise<A
 async function webConfirmRoute(request: ApiRequest, context: ApiContext): Promise<ApiReply> {
   const by =
     request.caller.kind === "browser"
-      ? `${request.caller.identity ?? "the signed-in user"}, in the web app`
+      ? `${request.caller.identity ?? "the web user"}, in the web app`
       : "the user";
   return confirmDraft(context, request.params.id ?? "", by);
 }
 
-/** The MCP server's routes (MCP token) and the web app's drafts routes (browser session). */
+/** The MCP server's routes (MCP token) and the web app's drafts routes. */
 export const MCP_ROUTES: readonly Route[] = [
   { method: "POST", path: "/api/mcp/v1/drafts", handle: draftRoute },
   { method: "GET", path: "/api/mcp/v1/drafts/:id", handle: mcpDraftRoute },

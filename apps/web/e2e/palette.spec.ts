@@ -23,7 +23,7 @@ test.describe("the command palette", () => {
     expect((await app.store.show(id)).status).toBe("in_progress");
   });
 
-  test("should open on Cmd+K too", async ({ app: _signedIn, page }) => {
+  test("should open on Cmd+K too", async ({ app: _app, page }) => {
     await expect(page.locator("section.bu-column").first()).toBeVisible();
 
     await page.keyboard.press("Meta+k");

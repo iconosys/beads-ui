@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "mods": {
+    "beads-ui": {
+      "manifest": "translation/beads-ui/mod.json",
+      "behaviors": [
+        "task-list",
+        "band-focus-and-configured-visibility",
+        "board-review-timeline-detail-comments",
+        "confirmed-mutations",
+        "refusals-and-missing-data"
+      ]
+    }
+  }
+}

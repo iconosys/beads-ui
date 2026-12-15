@@ -1,0 +1,111 @@
+:root[data-palette="harbor"] {
+  --bu-page: light-dark(#edf2f7, #101923);
+  --bu-surface-header: light-dark(#e2eaf2, #172535);
+  --bu-surface-card: light-dark(#ffffff, #1e3043);
+  --bu-surface-hover: light-dark(#dce9f5, #273f56);
+  --bu-text-default: light-dark(#14263a, #f0f6ff);
+  --bu-text-dim: light-dark(#425870, #b1c4d7);
+  --bu-control: light-dark(#1b4f82, #9fd3ff);
+  --bu-surface-focus: light-dark(#205e97, #8dd0ff);
+  --bu-success: light-dark(#21604e, #a3e0c3);
+  --bu-warning: light-dark(#713a14, #ffca88);
+  --bu-error: light-dark(#92293d, #ffacb8);
+  --bu-conflict: light-dark(#6b4084, #e5bbf6);
+  --bu-border: light-dark(#61758a, #8ba2bb);
+  --bu-panel-edge: light-dark(#c2cfdd, #3b536b);
+  --bu-radius: 10px;
+}
+
+:root[data-palette="linen"] {
+  --bu-page: light-dark(#f4f1e9, #181e19);
+  --bu-surface-header: light-dark(#eae5d8, #202a22);
+  --bu-surface-card: light-dark(#fffdf7, #27342b);
+  --bu-surface-hover: light-dark(#e6e8d9, #32443a);
+  --bu-text-default: light-dark(#242e25, #f1f5eb);
+  --bu-text-dim: light-dark(#4d5a49, #c1cebd);
+  --bu-control: light-dark(#275845, #a5d8ba);
+  --bu-surface-focus: light-dark(#22654b, #a5d8ba);
+  --bu-success: light-dark(#275b3b, #ace0ab);
+  --bu-warning: light-dark(#754218, #ffd095);
+  --bu-error: light-dark(#8d2936, #ffb3a7);
+  --bu-conflict: light-dark(#683f79, #e7bde9);
+  --bu-border: light-dark(#687661, #8ca992);
+  --bu-panel-edge: light-dark(#cdc9ba, #485b4d);
+  --bu-radius: 6px;
+}
+
+:root[data-palette] {
+  accent-color: var(--bu-control);
+  --bu-accent: var(--bu-control);
+  --bu-status-active: var(--bu-control);
+  --bu-status-wip: var(--bu-warning);
+  --bu-status-frozen: var(--bu-text-dim);
+  --bu-status-done: var(--bu-success);
+  --bu-priority-p0: var(--bu-error);
+  --bu-priority-p1: var(--bu-warning);
+  --bu-priority-p2: var(--bu-text-default);
+  --bu-priority-p3: var(--bu-text-dim);
+  --bu-priority-p4: var(--bu-text-dim);
+  --sidebar-accent-foreground: var(--bu-control);
+}
+
+:root[data-palette] .app-bar {
+  background: var(--bu-surface-card);
+  border-color: var(--bu-panel-edge);
+}
+
+:root[data-palette] .bu-column,
+:root[data-palette] .bu-card:not([data-selected]) {
+  border-color: var(--bu-panel-edge);
+}
+
+:root[data-palette] .bu-column-head {
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+:root[data-palette] .bu-column-count {
+  min-inline-size: 1.5rem;
+  border-radius: 1rem;
+  background: var(--bu-surface-hover);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-palette] .bu-review {
+  margin: 0.75rem;
+}
+
+:root[data-palette] :is(.bu-review-list, .bu-review-detail > article) {
+  padding: 0.875rem;
+  border-color: var(--bu-panel-edge);
+}
+
+:root[data-palette] .bu-review-row {
+  border-color: var(--bu-panel-edge);
+}
+
+:root[data-palette] .bu-review-open {
+  padding: 0.35rem 0.5rem;
+}
+
+:root[data-palette] .bu-review :any-link {
+  color: var(--bu-control);
+}
+
+:root[data-palette] .bu-option-card {
+  border-color: var(--bu-panel-edge);
+  background: var(--bu-surface-header);
+}
+
+@media (prefers-contrast: more) {
+  :root[data-palette] {
+    --bu-text-dim: var(--bu-text-default);
+    --bu-panel-edge: var(--bu-border);
+  }
+}
+
+:root[data-palette][data-contrast="more"] {
+  --bu-text-dim: var(--bu-text-default);
+  --bu-panel-edge: var(--bu-border);
+}

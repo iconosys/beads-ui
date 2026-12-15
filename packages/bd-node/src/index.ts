@@ -2,6 +2,7 @@ export type {
   BdClient,
   BdClientOptions,
   CallOptions,
+  CloseOptions,
   CreateOptions,
   UpdateOptions,
 } from "./client.ts";

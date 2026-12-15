@@ -51,22 +51,41 @@
 }
 
 /* Board */
+.bu-board-container {
+  container: bu-board / inline-size;
+  min-inline-size: 0;
+}
+
 .bu-board {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(var(--bu-board-columns), minmax(13rem, 1fr));
   gap: 0.75rem;
-  align-items: flex-start;
+  align-items: start;
   overflow-x: auto;
   padding: 0.75rem;
-  scroll-snap-type: x proximity;
+}
+
+.bu-board:focus-visible {
+  outline: 2px solid var(--bu-surface-focus);
+  outline-offset: -2px;
+}
+
+.bu-board-empty {
+  margin: 0.75rem;
+}
+
+@container bu-board (width < 36rem) {
+  .bu-board {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: visible;
+  }
 }
 
 .bu-column {
-  flex: 0 0 18rem;
-  max-width: 85vw;
+  container: bu-column / inline-size;
   border-radius: var(--bu-radius);
   background: var(--bu-surface-header);
   border: 1px solid var(--bu-border);
-  scroll-snap-align: start;
 }
 
 .bu-column[data-over] {
@@ -77,12 +96,17 @@
 .bu-column-head {
   display: flex;
   justify-content: space-between;
+  gap: 0.5rem;
   margin: 0;
   padding: 0.6rem 0.75rem;
   font-size: 0.85rem;
   font-weight: 600;
   border-top: 3px solid;
   border-radius: var(--bu-radius) var(--bu-radius) 0 0;
+}
+
+.bu-column-name {
+  overflow-wrap: anywhere;
 }
 
 .bu-column-head[data-over-limit] .bu-column-count {
@@ -101,11 +125,15 @@
 
 .bu-card {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   padding: 0.55rem 0.65rem;
   border-radius: calc(var(--bu-radius) - 2px);
   background: var(--bu-surface-card);
   border: 1px solid var(--bu-border);
   cursor: grab;
+  overflow-wrap: anywhere;
 }
 
 .bu-card[data-selected] {
@@ -138,20 +166,95 @@
   bottom: -0.3rem;
 }
 
-.bu-card-head,
-.bu-card-foot {
+.bu-card-head {
+  grid-area: 1 / 1 / 2 / 2;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
 }
 
+.bu-card-details {
+  display: contents;
+}
+
+.bu-card-priority-edit {
+  grid-area: 1 / 2;
+}
+
+.bu-card-move {
+  grid-area: 5 / 2;
+  justify-self: end;
+}
+
+.bu-card-owner {
+  grid-area: 5 / 1;
+  padding-inline-end: 0.25rem;
+}
+
 .bu-card-title {
-  display: block;
+  grid-area: 3 / 1 / 4 / -1;
   margin: 0.25rem 0 0.4rem;
   color: var(--bu-text-default);
   text-decoration: none;
   line-height: 1.3;
+}
+
+.bu-card-title:not([data-expanded]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.bu-card-title-toggle,
+.bu-card-details-toggle {
+  justify-self: start;
+  margin-bottom: 0.25rem;
+}
+
+.bu-card-title-toggle {
+  grid-area: 4 / 1 / 5 / -1;
+}
+
+.bu-card-details-toggle,
+.bu-card-compact-priority {
+  display: none;
+}
+
+@container bu-column (width >= 17rem) {
+  .bu-card-title:not([data-expanded]) {
+    -webkit-line-clamp: 2;
+  }
+}
+
+@container bu-column (width < 15rem) {
+  .bu-card-head {
+    grid-column-end: -1;
+  }
+
+  .bu-card-details-toggle,
+  .bu-card-compact-priority {
+    display: inline;
+  }
+
+  .bu-card-details-toggle {
+    grid-area: 6 / 1 / 7 / -1;
+    margin-block: 0.25rem 0;
+  }
+
+  .bu-card-details {
+    grid-area: 7 / 1 / 8 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    margin-block-start: 0.25rem;
+  }
+
+  .bu-card-details:not([data-open]) {
+    display: none;
+  }
 }
 
 .bu-card-title:hover {
@@ -173,6 +276,17 @@
   white-space: nowrap;
 }
 
+.bu-card .bu-repo {
+  grid-area: 2 / 1 / 3 / -1;
+  white-space: normal;
+}
+
+@container bu-column (width < 15rem) {
+  .bu-card .bu-repo {
+    flex-basis: 100%;
+  }
+}
+
 .bu-assignee {
   font-size: 0.8rem;
   color: var(--bu-text-dim);
@@ -182,7 +296,10 @@
 
 /* Menus */
 .bu-menu {
-  min-width: 10rem;
+  box-sizing: border-box;
+  min-width: min(10rem, calc(100vw - 1rem));
+  max-width: min(var(--available-width, 100vw), calc(100vw - 1rem));
+  overflow-wrap: anywhere;
   padding: 0.25rem;
   border-radius: var(--bu-radius);
   border: 1px solid var(--bu-border);
@@ -581,6 +698,11 @@
   color: var(--bu-text-default);
 }
 
+.bu-sprint-entry {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
 .bu-sprint-entry[data-over] {
   outline: 2px dashed var(--bu-surface-focus);
 }
@@ -599,6 +721,7 @@
 .bu-sprint-title {
   margin: 0;
   font-size: 1.1rem;
+  overflow-wrap: anywhere;
 }
 
 .bu-sprint-mode {
@@ -614,6 +737,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.bu-card .bu-owner-trigger {
+  max-inline-size: 100%;
+  white-space: normal;
 }
 
 .bu-menu-note {

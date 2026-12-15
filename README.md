@@ -23,7 +23,10 @@ web app runs from a checkout; its npm workspace is private and versioned `0.0.0`
 web-app release.
 
 [Three worked uses](docs/worked-uses.md) walk through real tasks, two in the mod and one in the
-web app.
+web app. Two short recordings show it at work on a demo store:
+[the band and the pane](docs/recording/beads-ui-terminal.webm) and
+[the web app](docs/recording/beads-ui-web.webm). [docs/recording](docs/recording/README.md) says
+what each one shows and how to make them again.
 
 ### Claude Code mod
 
@@ -86,13 +89,11 @@ The app also has a Ctrl+K command palette, shareable view URLs, keyboard and tou
 guarded task writes with conflict handling. Board and Backlog can combine allowlisted stores;
 Roadmap, Analytics and Sessions use one selected store at a time.
 
-Authentication uses one-time login links and expiring, revocable browser sessions, with host and
-repository allowlists and checks on browser writes. Live updates use authenticated server-sent
-events when the server detects a store-head change, with polling as a fallback. The server can
-run locally, as a Linux systemd user service, or through the included Docker Compose setup.
-Start with [web setup and usage](docs/procedures/web-run.md); the
-[remote-access procedure](docs/procedures/web-access.md) covers the configured SSH and Tailscale
-access paths.
+The web server binds loopback. Open it locally or through tailnet-only Tailscale Serve to reach the
+app directly. Host and repository allowlists and browser write checks apply, and live updates use
+server-sent events with polling as a fallback. The server can run locally, as a Linux systemd user
+service, or through Docker Compose. See [web setup and usage](docs/procedures/web-run.md) and
+[remote access](docs/procedures/web-access.md).
 
 Fleet integrations are optional, not bundled services. A configured work queue adds session
 liveness, lease-aware task updates and queue-backed dispatch storage; a configured held-store
@@ -197,6 +198,7 @@ directory. The design doc records when the core moves to its own package.
 npm ci
 npm run lint
 npm test
+npm run test:e2e   # the browser suites; the pre-push hook runs them too
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules on the shared core and on secrets.
