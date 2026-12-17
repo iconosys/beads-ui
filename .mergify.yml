@@ -16,8 +16,8 @@ queue_rules:
       - "-closed"
       - "-conflict"
       - "-from-fork"
-      - "head-repo-full-name = sergeiwallace/beads-ui"
-      - "-label = do-not-merge"
+      - "head-repo-full-name = sergeiware/beads-ui"
+      - "check-success = ai-harness/task-link"
     merge_conditions:
       - "check-success = pr-check"
     merge_method: squash
@@ -39,8 +39,8 @@ pull_request_rules:
       - "-closed"
       - "-conflict"
       - "-from-fork"
-      - "head-repo-full-name = sergeiwallace/beads-ui"
-      - "-label = do-not-merge"
+      - "head-repo-full-name = sergeiware/beads-ui"
+      - "check-success = ai-harness/task-link"
     actions:
       queue:
         name: default

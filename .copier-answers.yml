@@ -1,4 +1,4 @@
-_commit: v1.18.0-297-ge3caa93
+_commit: v1.18.0-360-gce7b09d
 _src_path: https://github.com/sergeiwallace/project-template
 ci_mergify_queue_skip: false
 ci_runs_on: ubuntu-latest
@@ -16,12 +16,13 @@ mergify_max_parallel_checks: 2
 owns_ci_workflow: false
 owns_installer_hooks: false
 project_description: 'Beads task manager UI: a Claude Code mod for the TUI, an MCP
-  UI app for Claude Desktop and the web, and a local or hostable web app, sharing
-  one core'
+    UI app for Claude Desktop and the web, and a local or hostable web app, sharing
+    one core'
 project_name: beads-ui
 project_vision: ''
 public_repo: true
 secrets_backend: keychain
+task_link_status: true
 tech_stack: typescript
 tmux_tag: bu
 use_jira: false
