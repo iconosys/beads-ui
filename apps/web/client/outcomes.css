@@ -38,7 +38,7 @@
   list-style: none;
 }
 
-.fleet-outcomes-list li {
+.fleet-outcomes-list > li {
   min-inline-size: 0;
   padding: 0.625rem;
   border: 1px solid var(--bu-border);
@@ -88,6 +88,12 @@
   border-top: 1px solid var(--bu-border);
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
+}
+
+.fleet-outcome-reading time {
+  color: var(--bu-text-dim);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 .fleet-outcomes-list summary {

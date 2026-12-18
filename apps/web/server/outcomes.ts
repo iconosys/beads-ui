@@ -1,7 +1,9 @@
+import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parseToml } from "@beads-ui/core";
-import type { Outcome, OutcomesSnapshot } from "../src/outcomes.ts";
+import { parse as parseFullToml } from "smol-toml";
+import type { Outcome, OutcomeReading, OutcomesSnapshot } from "../src/outcomes.ts";
 import { type ConfigEnv, readUserConfig } from "./config.ts";
 import { isObject } from "./routes.ts";
 
@@ -9,81 +11,134 @@ export interface OutcomeSource {
   read(): Promise<OutcomesSnapshot>;
 }
 
-const OUTCOME_COUNT = 5;
+const COUNT = 5;
+const HISTORY_LIMIT = 10;
 const unavailable: OutcomesSnapshot = { state: "unavailable" };
 const hasText = (value: unknown): value is string =>
   typeof value === "string" && value.trim() !== "";
 
-function isDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const time = Date.parse(value);
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
-}
+type Definition = Outcome & { measure: string; target: string; history: OutcomeReading[] };
 
-function readOutcome(value: unknown): Outcome | undefined {
+function definition(value: unknown): Definition | undefined {
   if (!isObject(value)) return undefined;
-  const { id, rank, title, owner, due_date, measure_command, last_reading } = value;
+  const { id, rank, name, owner, due, measure, target } = value;
   if (
     !hasText(id) ||
-    typeof rank !== "number" ||
     !Number.isInteger(rank) ||
-    rank < 1 ||
-    rank > OUTCOME_COUNT ||
-    !hasText(title) ||
+    (rank as number) < 1 ||
+    (rank as number) > COUNT ||
+    !hasText(name) ||
     !hasText(owner) ||
-    !isDate(due_date) ||
-    !hasText(measure_command)
-  ) {
+    !hasText(due) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(due) ||
+    !Number.isFinite(Date.parse(due)) ||
+    new Date(due).toISOString().slice(0, 10) !== due ||
+    !hasText(measure) ||
+    !hasText(target)
+  )
     return undefined;
-  }
-  if (
-    last_reading !== null &&
-    !hasText(last_reading) &&
-    !(typeof last_reading === "number" && Number.isFinite(last_reading))
-  ) {
-    return undefined;
-  }
-  return { id, rank, title, owner, due_date, measure_command, last_reading };
+  return {
+    id,
+    rank: rank as number,
+    title: name,
+    owner,
+    due_date: due,
+    measure_command: measure,
+    last_reading: null,
+    history: [],
+    measure,
+    target,
+  };
 }
 
-/** Reads the host operator's selected snapshot. Board consumes these strings as display data. */
+function display(value: unknown): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  return JSON.stringify(value) ?? null;
+}
+
+/** Read the operator-selected ranked configuration and its reconciler's local journal. */
 export function fileOutcomeSource(env: ConfigEnv): OutcomeSource {
   return {
     async read() {
-      const config = await readUserConfig(env);
-      if (config.kind !== "file") return unavailable;
-      const parsed = parseToml(config.text);
-      const steering = parsed.ok ? parsed.value.steering : undefined;
-      if (!isObject(steering) || !hasText(steering.outcomes_file)) return unavailable;
-      const path = resolve(dirname(config.path), steering.outcomes_file);
-
-      let snapshot: unknown;
+      const user = await readUserConfig(env);
+      if (user.kind !== "file") return unavailable;
+      const parsed = parseToml(user.text);
+      const settings = parsed.ok ? parsed.value.steering : undefined;
+      if (
+        !isObject(settings) ||
+        !hasText(settings.outcomes_config) ||
+        !hasText(settings.outcomes_readings) ||
+        !hasText(settings.outcomes_host)
+      )
+        return unavailable;
       try {
-        snapshot = JSON.parse(await readFile(path, "utf8"));
+        const root = dirname(user.path);
+        const rawConfig = await readFile(resolve(root, settings.outcomes_config), "utf8");
+        const config = parseFullToml(rawConfig);
+        if (!Array.isArray(config.outcome) || config.outcome.length !== COUNT) return unavailable;
+        const rows = config.outcome.map(definition);
+        if (rows.some((row) => row === undefined)) return unavailable;
+        const outcomes = rows as Definition[];
+        if (
+          new Set(outcomes.map((row) => row.id)).size !== COUNT ||
+          new Set(outcomes.map((row) => row.rank)).size !== COUNT
+        )
+          return unavailable;
+        const byId = new Map(outcomes.map((row) => [row.id, row]));
+        const consume = (line: string) => {
+          if (!line.trim()) return;
+          const reading: unknown = JSON.parse(line);
+          if (!isObject(reading) || !hasText(reading.outcome)) return;
+          const outcome = byId.get(reading.outcome);
+          if (
+            !outcome ||
+            reading.host !== settings.outcomes_host ||
+            reading.measure !== outcome.measure ||
+            reading.target !== outcome.target ||
+            !hasText(reading.at) ||
+            !Number.isFinite(Date.parse(reading.at))
+          )
+            return;
+          const point: OutcomeReading = {
+            at: reading.at,
+            value: reading.status === "measured" ? display(reading.value) : null,
+            met:
+              reading.status === "measured" && typeof reading.met === "boolean"
+                ? reading.met
+                : null,
+          };
+          const previous = outcome.history.findIndex((entry) => entry.at === point.at);
+          if (previous !== -1) outcome.history.splice(previous, 1);
+          outcome.history.push(point);
+          outcome.history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+          if (outcome.history.length > HISTORY_LIMIT) outcome.history.shift();
+        };
+        let pending = "";
+        for await (const chunk of createReadStream(resolve(root, settings.outcomes_readings), {
+          encoding: "utf8",
+        })) {
+          pending += chunk;
+          const lines = pending.split("\n");
+          pending = lines.pop() ?? "";
+          for (const line of lines) consume(line);
+        }
+        return {
+          state: "ready",
+          outcomes: outcomes
+            .sort((a, b) => a.rank - b.rank)
+            .map((row) => {
+              const history = row.history
+                .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+                .slice(-HISTORY_LIMIT);
+              const { measure: _measure, target: _target, ...result } = row;
+              return { ...result, history, last_reading: history.at(-1)?.value ?? null };
+            }),
+        };
       } catch {
         return unavailable;
       }
-      if (
-        !isObject(snapshot) ||
-        !Array.isArray(snapshot.outcomes) ||
-        snapshot.outcomes.length !== OUTCOME_COUNT
-      ) {
-        return unavailable;
-      }
-
-      const outcomes: Outcome[] = [];
-      for (const value of snapshot.outcomes) {
-        const outcome = readOutcome(value);
-        if (outcome === undefined) return unavailable;
-        outcomes.push(outcome);
-      }
-      if (
-        new Set(outcomes.map(({ id }) => id)).size !== OUTCOME_COUNT ||
-        new Set(outcomes.map(({ rank }) => rank)).size !== OUTCOME_COUNT
-      ) {
-        return unavailable;
-      }
-      return { state: "ready", outcomes: outcomes.sort((a, b) => a.rank - b.rank) };
     },
   };
 }

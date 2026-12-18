@@ -101,7 +101,7 @@ flowchart LR
 
 ## Data Model
 
-The provisional source is a JSON object containing an `outcomes` array of five records. IDs are unique and ranks cover 1–5. Text is operator-visible and must be suitable for display. Absolute dates use `YYYY-MM-DD`. Extra producer fields stay on the server.
+The source consists of ranked TOML definitions and the reconciler's append-only JSON Lines journal. IDs are unique and ranks cover 1–5. Text is operator-visible and must be suitable for display. Absolute dates use `YYYY-MM-DD`. Each reading includes its host, measurement, target, timestamp and result; the board only joins entries for the configured host and the current measurement and target.
 
 | Key | Type | Meaning |
 |---|---|---|
@@ -112,10 +112,11 @@ The provisional source is a JSON object containing an `outcomes` array of five r
 | `due_date` | Date string | Due date |
 | `measure_command` | Nonempty string | Displayable command supplied by the source |
 | `last_reading` | Nonempty string, finite number or null | Latest published value, or awaiting measurement |
+| `history` | Array | Up to ten timestamped readings, each with a value and nullable target result |
 
 ## Integration
 
-Set `[steering] outcomes_file` in the user's `beads-ui.toml` to the published JSON file. Relative paths resolve beside that configuration. Configure a snapshot appropriate for the browser audience of that deployment. Repository settings and browser input cannot select the file. Calls to `GET /api/outcomes` return the ranked snapshot or an unavailable state without paths or parser details. The web client uses the current polling and refresh cycle and displays the command without executing it.
+Set `[steering] outcomes_config`, `outcomes_readings`, and `outcomes_host` in the user's `beads-ui.toml` to the producer's ranked TOML file, readings journal and local host identifier. Relative paths resolve beside that configuration. Select data appropriate for the browser audience of that deployment. Repository settings and browser input cannot select either file. Calls to `GET /api/outcomes` return ranked outcomes and recent local readings or an unavailable state without paths or parser details. The web client uses the current polling and refresh cycle and displays the measurement identifier without executing it.
 
 ### Modular sub-system fit
 

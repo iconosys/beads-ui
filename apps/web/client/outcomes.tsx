@@ -31,9 +31,32 @@ export function FleetOutcomes({
               <p className="fleet-outcome-reading">
                 <span>Latest reading</span>
                 <strong>{outcome.last_reading ?? "No reading"}</strong>
+                {outcome.history && outcome.history.length > 0 && (
+                  <time dateTime={outcome.history[outcome.history.length - 1]?.at}>
+                    {outcome.history[outcome.history.length - 1]?.at}
+                  </time>
+                )}
               </p>
+              {outcome.history && outcome.history.length > 0 && (
+                <details>
+                  <summary>Recent readings</summary>
+                  <ol>
+                    {outcome.history.map((reading) => (
+                      <li key={reading.at}>
+                        <time dateTime={reading.at}>{reading.at}</time>:{" "}
+                        {reading.value ?? "No reading"}
+                        {reading.met === null
+                          ? " (unverified)"
+                          : reading.met
+                            ? " (met)"
+                            : " (not met)"}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               <details>
-                <summary>Measure command</summary>
+                <summary>Measurement</summary>
                 <code>{outcome.measure_command}</code>
               </details>
             </li>
