@@ -77,6 +77,31 @@ const sectionIds = (state: ReviewQueueState, action: string): string[] =>
     .sections.find((section) => section.action === action)
     ?.entries.map((entry) => entry.id) ?? [];
 
+test("an outcome link filters by an explicit issue label without inferring unlabelled work", () => {
+  const [linked, unlinked] = heldItems([{ name: "linked" }, { name: "unlinked" }]);
+  if (linked === undefined || unlinked === undefined) throw new Error("missing held fixtures");
+  const entries = [
+    task("BU-match", { labels: ["outcome:wake-on-every-host"], status: "blocked" }),
+    task("BU-other", { labels: ["outcome:no-idle-sessions"], status: "blocked" }),
+    task("BU-unlabelled", { labels: [], status: "blocked" }),
+    heldEntry(linked, {
+      repo: "beads-ui",
+      issue: issue("BU-decision", { labels: ["outcome:wake-on-every-host"] }),
+    }),
+    heldEntry(unlinked),
+  ];
+  const opened = reduceReviewQueue(loaded(entries), {
+    type: "open-url",
+    query: "?outcome=wake-on-every-host",
+  });
+  expect(sectionIds(opened, "unblock")).toEqual(["BU-match"]);
+  expect(sectionIds(opened, "answer")).toEqual(["/repos/ai-harness/docs/held/linked.md"]);
+  expect(reviewQueueView(opened).query).toBe("outcome=wake-on-every-host");
+  expect(sectionIds(reduceReviewQueue(opened, { type: "clear-filters" }), "unblock")).toHaveLength(
+    3,
+  );
+});
+
 describe("sorting a section", () => {
   test("should order items by priority, then impact, then age, then id when a section sorts", () => {
     const entries = [

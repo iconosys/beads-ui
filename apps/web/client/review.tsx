@@ -240,6 +240,12 @@ export function ReviewPage({
         </p>
       )}
       <DraftList drafts={drafts} confirm={dispatchApi.confirmDraft} />
+      {(state.filters.outcome ?? []).length > 0 && (
+        <p className="bu-dim">
+          This filter shows labelled blocked and in-progress tasks and their joined review items.
+          Unlabelled work is not included.
+        </p>
+      )}
       {(payload?.problems ?? []).map((problem) => (
         <p key={problem} className="app-problem">
           beads-ui.toml: {problem}

@@ -51,6 +51,7 @@ const FILTER_LABELS: Readonly<Record<ReviewQueueFilterKey, string>> = {
   size: "Size",
   owner: "Owner",
   repo: "Repository",
+  outcome: "Outcome label",
   priority: "Priority",
   impact: "Impact (Beads value)",
   "blocked-state": "Blocked state",
@@ -410,7 +411,7 @@ export function ReviewQueue({
   const href = selected === undefined ? undefined : issueHref?.(selected);
 
   return (
-    <div className="bu-review" data-showing={showing}>
+    <div className="bu-review" data-showing={selected === undefined ? "list" : showing}>
       <div className="bu-review-list">
         <Filters
           state={state}
