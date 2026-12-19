@@ -611,10 +611,11 @@ interface ViewRead<T> {
  * A view's read while its page is open: on open, on focus, every `everySeconds` when given, and
  * again whenever `key` changes. A failed read keeps the last data and says what failed.
  */
-function useViewRead<T>(
+export function useViewRead<T>(
   active: boolean,
   key: string,
   read: (key: string) => Promise<T>,
+  everyMilliseconds?: number,
 ): ViewRead<T> {
   const [state, setState] = useState<ViewRead<T>>({ loading: false });
   const latest = useRef(read);
@@ -622,12 +623,20 @@ function useViewRead<T>(
   useEffect(() => {
     if (!active) return;
     let live = true;
+    let issued = 0;
+    let accepted = 0;
     const load = () => {
+      const request = ++issued;
       setState((current) => ({ ...current, loading: true }));
       latest.current(key).then(
-        (data) => live && setState({ data, loading: false }),
+        (data) => {
+          if (!live || request < accepted) return;
+          accepted = request;
+          setState({ data, loading: false });
+        },
         (error: unknown) => {
-          if (!live) return;
+          if (!live || request < accepted) return;
+          accepted = request;
           const failure = error instanceof ApiFailure ? error.error : undefined;
           setState((current) => ({
             ...current,
@@ -643,6 +652,8 @@ function useViewRead<T>(
     load();
     window.addEventListener("focus", load);
     window.addEventListener(REFRESH_EVENT, load);
+    const timer =
+      everyMilliseconds === undefined ? undefined : window.setInterval(load, everyMilliseconds);
     const unfeed = pageFeed(base).subscribe((message) => {
       if (message.type === "change") load();
     });
@@ -650,9 +661,10 @@ function useViewRead<T>(
       live = false;
       window.removeEventListener("focus", load);
       window.removeEventListener(REFRESH_EVENT, load);
+      if (timer !== undefined) window.clearInterval(timer);
       unfeed();
     };
-  }, [active, key]);
+  }, [active, key, everyMilliseconds]);
   return state;
 }
 
@@ -772,7 +784,7 @@ export function App() {
   );
   const viewStore = listStore ?? ((meta?.repositories ?? []).length > 1 ? null : undefined);
   const storeKey = viewStore ?? "";
-  const outcomes = useViewRead(route.view === "board", "outcomes", api.outcomes);
+  const outcomes = useViewRead(route.view === "board", "outcomes", api.outcomes, 60_000);
   const [weeks, setWeeks] = useState(12);
   const [sprint, setSprint] = useState<string | undefined>(undefined);
   const roadmap = useViewRead(

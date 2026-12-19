@@ -113,10 +113,18 @@ The source consists of ranked TOML definitions and the reconciler's append-only 
 | `measure_command` | Nonempty string | Displayable command supplied by the source |
 | `last_reading` | Nonempty string, finite number or null | Latest published value, or awaiting measurement |
 | `history` | Array | Up to ten timestamped readings, each with a value and nullable target result |
+| `latest_reading` | Reading or null | Latest applicable local reading when one exists; otherwise the latest non-future unverified reading |
+| `signals` | Ready or unavailable | Up to ten local reports, limited to reason, subject, owner and age at the time of the report |
+| `config_fingerprint` | SHA-256 hex string | Fingerprint of the exact local TOML bytes read by the board; this is not a fleet revision or approval receipt |
+| `checked_at` | UTC timestamp | Board-host time at which slot freshness was checked; the view refreshes periodically |
 
 ## Integration
 
-Set `[steering] outcomes_config`, `outcomes_readings`, and `outcomes_host` in the user's `beads-ui.toml` to the producer's ranked TOML file, readings journal and local host identifier. Relative paths resolve beside that configuration. Select data appropriate for the browser audience of that deployment. Repository settings and browser input cannot select either file. Calls to `GET /api/outcomes` return ranked outcomes and recent local readings or an unavailable state without paths or parser details. The web client uses the current polling and refresh cycle and displays the measurement identifier without executing it.
+Set `[steering] outcomes_config`, `outcomes_readings`, and `outcomes_host` in the user's `beads-ui.toml` to the producer's ranked TOML file, readings journal and local host identifier. Relative paths resolve beside that configuration. Select data appropriate for the browser audience of that deployment. Repository settings and browser input cannot select either file. Calls to `GET /api/outcomes` return ranked outcomes and recent local readings or an unavailable state without paths or parser details. The board identifies the selected host and explicitly says fleet-wide coverage is unavailable. It displays the local configuration fingerprint and reports owner and due-date approval as unavailable until a structured approval source exists. A reading with a missing or different configuration fingerprint remains visible as history but is marked configuration-unverified and cannot report a met result. Matching fingerprints identify local file contents, not fleet deployment or approval. The web client uses the current polling and refresh cycle and displays the measurement identifier without executing it.
+
+The adapter checks that a reading's timestamp falls within its keyed 15-minute UTC slot and is not in the future. Late, malformed, future or unkeyed records cannot assert a target result. It prefers the latest applicable reading over an invalid later record and labels a displayed reading outside the current slot. Future-dated records remain history and do not replace the displayed latest reading. These checks use the board host's clock and do not authenticate the producer.
+
+Set `[steering] outcomes_signals` to the reconciler's local board-signals JSON Lines journal to show its recent reports. This file is operator-selected and its records must be suitable for the deployment's browser audience. The adapter exposes only bounded report fields and labels them as history: the journal does not establish when a report was observed or whether it is resolved. A missing, unreadable, malformed or incomplete journal produces an unavailable state; the board retries every 60 seconds while open and on refresh. This local view does not establish fleet-wide coverage or replace the durable status projection.
 
 ### Modular sub-system fit
 

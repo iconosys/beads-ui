@@ -68,6 +68,7 @@ it(
     };
     let stateDown = false;
     const get = vi.fn(async (path: string) => {
+      if (path === "/beads/api/outcomes") return Response.json({ state: "unavailable" });
       if (path === "/beads/api/state") {
         if (stateDown) throw new Error("offline");
         return Response.json({ asOf: initial.toISOString(), version: 3, stale: null });
@@ -112,7 +113,7 @@ it(
       expect(paths().filter((path) => path.includes("/api/board"))).toHaveLength(1);
       get.mockClear();
       await tick(interval);
-      expect(paths()).toEqual(["/beads/api/state"]);
+      expect(paths().sort()).toEqual(["/beads/api/outcomes", "/beads/api/state"]);
 
       stateDown = true;
       await tick(interval);

@@ -81,6 +81,10 @@
   white-space: nowrap;
 }
 
+.fleet-outcome-meta code {
+  overflow-wrap: anywhere;
+}
+
 .fleet-outcome-reading {
   display: grid;
   margin: 0.5rem 0 0;
@@ -107,6 +111,28 @@
   font-family: var(--bu-mono);
   font-size: 0.75rem;
   white-space: pre-wrap;
+}
+
+.fleet-signals {
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--bu-border);
+  overflow-wrap: anywhere;
+}
+
+.fleet-signals h3 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.fleet-signals p,
+.fleet-signals ol {
+  margin-block: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.fleet-signals ol {
+  padding-inline-start: 1.5rem;
 }
 
 .fleet-outcomes :is(a, summary):focus-visible {

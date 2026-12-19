@@ -185,6 +185,7 @@ export const QUEUE_FILTER_KEYS = ["epic", "goal", "type", "size", "owner", "repo
 export type QueueFilterKey = (typeof QUEUE_FILTER_KEYS)[number];
 export const REVIEW_QUEUE_FILTER_KEYS = [
   ...QUEUE_FILTER_KEYS,
+  "outcome",
   "priority",
   "impact",
   "blocked-state",
@@ -218,6 +219,10 @@ export function reviewFilterValues(entry: ReviewQueueEntry, key: ReviewQueueFilt
       return entry.owner === undefined ? [] : [entry.owner];
     case "repo":
       return entry.repo === undefined ? [] : [entry.repo];
+    case "outcome":
+      return (entry.issue?.labels ?? [])
+        .filter((label) => label.startsWith("outcome:") && label.length > "outcome:".length)
+        .map((label) => label.slice("outcome:".length));
     case "priority":
     case "impact":
       return entry[key] === undefined ? ["unrated"] : [String(entry[key])];

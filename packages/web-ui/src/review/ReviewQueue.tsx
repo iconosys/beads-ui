@@ -51,6 +51,7 @@ const FILTER_LABELS: Readonly<Record<ReviewQueueFilterKey, string>> = {
   size: "Size",
   owner: "Owner",
   repo: "Repository",
+  outcome: "Outcome label",
   priority: "Priority",
   impact: "Impact (Beads value)",
   "blocked-state": "Blocked state",
