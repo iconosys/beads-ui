@@ -411,7 +411,7 @@ export function ReviewQueue({
   const href = selected === undefined ? undefined : issueHref?.(selected);
 
   return (
-    <div className="bu-review" data-showing={showing}>
+    <div className="bu-review" data-showing={selected === undefined ? "list" : showing}>
       <div className="bu-review-list">
         <Filters
           state={state}

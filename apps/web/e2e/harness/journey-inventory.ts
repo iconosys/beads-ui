@@ -2,6 +2,8 @@ import type { JourneyInventoryRow } from "@sergeiwallace/frontend-test-harness";
 
 /** Every existing spec title, each covered by the probes the checkpoint fixture runs in it. */
 export const SPEC_TITLES: readonly (readonly [string, string])[] = [
+  ["outcomes.spec.ts", "an outcome opens only its labelled work in Review"],
+  ["outcomes.spec.ts", "outcome evidence states remain clear"],
   [
     "analytics.spec.ts",
     "should draw throughput, cycle time, cumulative flow, the sprint burndown and aging work",

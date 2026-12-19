@@ -80,6 +80,11 @@ it("serves outcome readings alongside a real isolated Beads board", async () => 
       expect(noInstalls.state === "ready" && noInstalls.outcomes[1]?.last_reading).toBe(
         "0 commits behind; completed install durations unavailable",
       );
+      await writeFile(join(host.configHome, "beads-ui", "readings.jsonl"), "{invalid}\n");
+      expect((await send(server, "/api/outcomes")).json()).toEqual({ state: "unavailable" });
+      const boardWithoutOutcomes = await send(server, "/api/board");
+      expect(boardWithoutOutcomes.status).toBe(board.status);
+      expect(boardWithoutOutcomes.json()).toEqual(board.json());
     } finally {
       await server.close();
     }
